@@ -976,7 +976,7 @@ const selectedWorkouts=treinos.filter(x=>x.user_id===selected);
 const selectedDiets=dietas.filter(x=>x.user_id===selected);
 const selectedCheckins=checkins.filter(x=>x.user_id===selected&&x.concluido);
 const card='rounded-lg border border-[#30353A] bg-[#1B1E22] p-4';
-const tabs=[['resumo','Resumo',BarChart3],['alunos','Alunos',Users],['treinos','Treinos',Dumbbell],['revisao','Revisão',ShieldCheck],['dietas','Dietas',Utensils],['evolucao','Evolução',TrendingUp],['rankings','Rankings',Trophy]];
+const tabs=[['resumo','Resumo',BarChart3],['alunos','Alunos',Users],['treinos','Treinos',Dumbbell],['revisao','Revisão',ShieldCheck],['dietas','Dietas',Utensils],['evolucao','Evolução',TrendingUp],['rankings','Rankings',Trophy],['anamnese_preview','Questionário V2',ShieldCheck]];
 return <main className="flex-1 min-h-0 flex flex-col">
 <div className="px-5 pt-5 pb-3 border-b border-[#30353A] shrink-0">
 <div className="flex items-center justify-between gap-3"><div><div className="flex items-center gap-2 text-[#D8B46B] text-xs r"><ShieldCheck size={15}/> Área restrita</div><h2 className="text-xl font-semibold mt-1">Painel Administrativo</h2></div><div className="flex gap-2"><button aria-label="Atualizar indicadores" onClick={refresh} disabled={loading} className="border border-[#434A50] rounded-lg p-2"><RefreshCw size={19} className={loading?'animate-spin':''}/></button><button aria-label="Sair da conta" onClick={onSignOut} className="border border-[#434A50] rounded-lg p-2"><LogOut size={19}/></button></div></div>
@@ -987,6 +987,7 @@ return <main className="flex-1 min-h-0 flex flex-col">
 {error&&<div role="alert" className="p-3 bg-red-950/50 text-red-100 text-sm rounded-lg">{error}</div>}
 {loading&&<p className="text-sm text-[#A3A8AD]">Carregando dados do painel...</p>}
 {!loading&&<>
+{section==='anamnese_preview'&&<CMQuestionarioPreview supabase={supabase} userId={userId}/>}
 {section==='resumo'&&<>
 <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold text-lg">Visão geral</h3><p className="text-xs text-[#A3A8AD] mt-1">Informações dos registros acessíveis ao administrador.</p></div><span className="text-[10px] text-[#D8B46B] border border-[#434A50] rounded-full px-2 py-1 shrink-0">Atualização manual</span></div>
 {(()=>{
@@ -1193,4 +1194,52 @@ function HomeDashboard({profile,subscription,training,diet,onNavigate}){
       <p className="text-[10px] text-[#858B91] mt-3">As matérias são de fontes externas. Consulte a publicação original e profissionais qualificados antes de mudar treino ou alimentação.</p>
     </section>
   </main>;
+}
+
+
+const cmPreviewBox='rounded-lg border border-[#434A50] bg-[#14171A] px-3 py-2 w-full text-sm';
+const cmPreviewBtn='rounded-lg border border-[#434A50] px-3 py-2 text-sm text-[#D8B46B] disabled:opacity-40';
+const cmPreviewLabel=v=>String(v??'').replace(/_/g,' ').replace(/^./,s=>s.toUpperCase());
+const cmPreviewVisible=(f,a)=>!f.visivel_se || a[f.visivel_se.campo]===f.visivel_se.igual;
+
+function CampoPreview({field:f,value,onChange,id}){
+ const name=`${id}-${f.codigo}`;
+ const title=<label htmlFor={name} className="block text-sm font-medium text-[#F2F3F4]">{f.rotulo}{f.unidade?` (${f.unidade})`:''}{f.obrigatorio?' *':''}</label>;
+ if(f.tipo==='lista_objetos'){
+  const list=Array.isArray(value)?value:[];
+  return <div className="space-y-2"><p className="text-sm font-medium">{f.rotulo}</p>{list.map((item,i)=><div key={i} className="rounded-lg border border-[#30353A] p-3 space-y-2">{(f.campos||[]).map(sub=><CampoPreview key={sub.codigo} field={sub} id={`${name}-${i}`} value={item[sub.codigo]} onChange={v=>onChange(list.map((r,j)=>j===i?{...r,[sub.codigo]:v}:r))}/>)}<button type="button" className={cmPreviewBtn} onClick={()=>onChange(list.filter((_,j)=>j!==i))}>Remover</button></div>)}<button type="button" className={cmPreviewBtn} disabled={list.length>=5} onClick={()=>onChange([...list,{}])}>+ Adicionar exemplo</button></div>;
+ }
+ if(f.tipo==='multipla'){
+  const list=Array.isArray(value)?value:[];
+  return <fieldset className="space-y-2"><legend className="text-sm font-medium">{f.rotulo}</legend>{(f.opcoes||[]).map(o=><label key={o} className="flex items-center gap-2 text-sm border border-[#30353A] p-2 rounded-lg"><input type="checkbox" checked={list.includes(o)} onChange={e=>onChange(e.target.checked?[...list,o]:list.filter(x=>x!==o))}/>{cmPreviewLabel(o)}</label>)}</fieldset>;
+ }
+ return <div className="space-y-1">{title}{f.tipo==='selecao'?<select id={name} className={cmPreviewBox} value={value??''} onChange={e=>onChange(e.target.value)}><option value="">Selecione</option>{(f.opcoes||[]).map(o=><option key={o} value={o}>{cmPreviewLabel(o)}</option>)}</select>:f.tipo==='numero'?<input id={name} className={cmPreviewBox} type="number" value={value??''} min={f.minimo??f.minimo_exclusivo} max={f.maximo} step={f.inteiro?1:'any'} onChange={e=>onChange(e.target.value)}/>:f.tipo==='texto'?<textarea id={name} className={cmPreviewBox} rows={2} maxLength={500} placeholder="Somente exemplo fictício" value={value??''} onChange={e=>onChange(e.target.value)}/>:<p className="text-amber-200 text-xs">Tipo ainda não suportado: {f.tipo}</p>}{f.exige_texto_privacidade_aprovado&&<p className="text-xs text-amber-200">Texto de privacidade pendente. Esta opção é apenas uma demonstração, não é consentimento real.</p>}</div>;
+}
+
+function CMQuestionarioPreview({supabase,userId}){
+ const [config,setConfig]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[step,setStep]=useState(0),[answers,setAnswers]=useState({}),[done,setDone]=useState(false),[retry,setRetry]=useState(0);
+ useEffect(()=>{let alive=true;setConfig(null);setLoading(true);setError('');setAnswers({});setStep(0);setDone(false);
+  (async()=>{try{const {data,error}=await supabase.rpc('cm_questionario_preview');if(error)throw error;
+    if(data?.versao!=='0.1.0-rascunho'||data?.modo!=='previa_documental'||data.coleta_autorizada!==false||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||!Array.isArray(data.etapas)||data.etapas.length!==8)throw new Error('Configuração incompatível.');
+    if(alive)setConfig(data);
+   }catch(e){if(alive)setError(e?.code==='42501'?'Esta conta não foi autorizada para homologação.':'Não foi possível carregar a prévia. Confira a RPC no Supabase.');}finally{if(alive)setLoading(false);}})();
+  return ()=>{alive=false;};
+ },[supabase,userId,retry]);
+ const setField=(code,v)=>{setAnswers(old=>{const next={...old,[code]:v};for(const stage of config.etapas)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[])if(!cmPreviewVisible(f,next))delete next[f.codigo];return next;});};
+ const restart=()=>{setAnswers({});setDone(false);setStep(0);};
+ if(loading)return <p className="text-sm text-[#A3A8AD]">Carregando questionário...</p>;
+ if(error)return <section className="space-y-3"><p role="alert" className="text-sm text-amber-200">{error}</p><button type="button" className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button></section>;
+ if(!config)return null;
+ const current=config.etapas[step];
+ return <section className="space-y-4">
+  <div className="border-l-4 border-[#D8B46B] pl-3"><p className="text-xs text-[#D8B46B] font-semibold">HOMOLOGAÇÃO · {config.versao}</p><h3 className="text-xl font-bold">Novo questionário CEM</h3><p className="text-xs text-[#A3A8AD] mt-2">Use somente dados fictícios. Nada digitado aqui será salvo ou enviado. A prévia não altera o questionário atual.</p></div>
+  {done?<div className="rounded-lg border border-[#434A50] p-4 space-y-3"><h4 className="font-semibold">Prévia concluída</h4><p className="text-sm text-[#A3A8AD]">As oito telas foram disponibilizadas. Nenhuma resposta foi gravada. Validação de preenchimento e consentimento real serão implementados posteriormente.</p><button type="button" onClick={restart} className={cmPreviewBtn}>Reiniciar prévia</button></div>:<>
+  <div className="flex justify-between items-center text-xs text-[#A3A8AD]"><span>Etapa {step+1} de {config.etapas.length}</span><button type="button" className="text-[#D8B46B] underline" onClick={restart}>Limpar exemplo</button></div>
+  <div className="h-2 rounded-full overflow-hidden bg-[#30353A]"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)/config.etapas.length*100}%`}}/></div>
+  <h4 className="text-lg font-semibold">{current.titulo_etapa}</h4>
+  {current.perguntas.map(q=><React.Fragment key={`${q.categoria}:${q.codigo}`}>{(q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-3"><CampoPreview field={f} id={`cem-${step}`} value={answers[f.codigo]} onChange={v=>setField(f.codigo,v)}/></div>)}</React.Fragment>)}
+  <p className="text-xs text-[#A3A8AD]">* Campo marcado como obrigatório na configuração. Nesta prévia é possível navegar sem responder.</p>
+  <div className="flex justify-between gap-3"><button type="button" className={cmPreviewBtn} disabled={step===0} onClick={()=>setStep(s=>s-1)}>Voltar</button><button type="button" className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A]" onClick={()=>{if(step===7){setAnswers({});setDone(true);}else setStep(s=>s+1);}}>{step===7?'Concluir prévia':'Próxima etapa'}</button></div>
+  </>}
+ </section>;
 }
