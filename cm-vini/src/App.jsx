@@ -17,6 +17,7 @@ const weekdayIndex=(s)=>{const n=String(s||'').normalize('NFD').replace(/[\u0300
 export default function App() {
 const [session,setSession] = useState(null);
 const [adminStatus,setAdminStatus] = useState('loading');
+const [roleUser,setRoleUser] = useState(null);
 const [boot,setBoot] = useState(true);
 const [bootError,setBootError] = useState('');
 const [passwordRecovery,setPasswordRecovery] = useState(false);
@@ -81,13 +82,22 @@ if(!userId){setAdminStatus('loading');return;}
 let active=true;
 setAdminStatus('loading');
 (async()=>{
-const {data,error}=await supabase.rpc('cm_is_admin');
-if(active)setAdminStatus(error?'error':data===true?'admin':'student');
+try {
+const {data:beta,error:be}=await supabase.rpc('cm_beta_status');
+if(be||!['normal','beta','bloqueado'].includes(beta))throw new Error('Permissão beta indisponível');
+let role=beta;
+if(beta==='normal'){
+ const {data,error}=await supabase.rpc('cm_is_admin');
+ if(error)throw error;
+ role=data===true?'admin':'student';
+}
+if(active){setRoleUser(userId);setAdminStatus(role);}
+}catch(e){if(active){setRoleUser(userId);setAdminStatus('error');}}
 })();
 return ()=>{active=false;};
 },[userId]);
 useEffect(()=>{
-if(!userId){setOnboarding(null);setOnboardingLoading(false);return;}
+if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus)){setOnboarding(null);setOnboardingLoading(false);return;}
 let active=true;
 setOnboarding(null);setOnboardingLoading(true);setOnboardingError('');
 (async()=>{
@@ -99,18 +109,18 @@ else setOnboarding(data?.[0]||{onboarding_concluido:false});
 setOnboardingLoading(false);
 })();
 return()=>{active=false;};
-},[userId]);
+},[userId,roleUser,adminStatus]);
 
 useEffect(()=>{
-if(!userId){setSubscriptionAccess(null);return;}
+if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus)){setSubscriptionAccess(null);return;}
 let active=true;
 supabase.from('cm_assinaturas').select('plano_codigo,status').eq('user_id',userId).maybeSingle()
 .then(({data,error})=>{if(active)setSubscriptionAccess(error?null:data||null);});
 return()=>{active=false;};
-},[userId]);
+},[userId,roleUser,adminStatus]);
 
 useEffect(()=>{
-if(!userId)return;
+if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus))return;
 setMessages([]);setLogs([]);setChatError('');setLogError('');
 let active=true;
 (async()=>{
@@ -123,11 +133,11 @@ if(herr)setChatError('Erro ao buscar histórico: '+herr.message);else setMessage
 if(lerr)setLogError('Erro ao buscar evolução: '+lerr.message);else setLogs(records||[]);
 })();
 return()=>{active=false;};
-},[userId]);
+},[userId,roleUser,adminStatus]);
 useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth'});},[messages,sending,tab]);
 
 useEffect(()=>{
-if(!userId)return;
+if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus))return;
 let active=true;
 (async()=>{
 const {data,error}=await supabase.from('profiles').select('id,nome,email,phone,foto_url').eq('id',userId).maybeSingle();
@@ -135,7 +145,7 @@ if(!active)return;
 if(!error)setProfile(data||{id:userId,nome:session?.user?.user_metadata?.full_name||'',email:session?.user?.email||'',phone:'',foto_url:null});
 })();
 return()=>{active=false;};
-},[userId]);
+},[userId,roleUser,adminStatus]);
 
 useEffect(()=>{
 let active=true;
@@ -266,9 +276,9 @@ setTrainingGenerating(false);
 }
 
 useEffect(()=>{
-if(userId&&onboarding?.onboarding_concluido){loadTraining();loadCheckins();loadDiet();}
+if(userId&&roleUser===userId&&adminStatus==='student'&&onboarding?.onboarding_concluido){loadTraining();loadCheckins();loadDiet();}
 // Atualiza quando a identidade ou conclusão do questionário mudar.
-},[userId,onboarding?.onboarding_concluido]);
+},[userId,roleUser,adminStatus,onboarding?.onboarding_concluido]);
 
 async function send(value=draft){
 const message=value.trim();
@@ -324,7 +334,7 @@ return <div className="cm-premium-app min-h-[100dvh] bg-[#090A0C] text-[#F2F3F4]
 <div className="flex-1 min-w-0"><h1 className="font-semibold tracking-tight text-[15px]">Corpo Em Movimento</h1><p className="text-[#A3A8AD] text-xs mt-0.5">{tab==='inicio'?'Seu resumo diário':tab==='chat'?'Seu acompanhamento inteligente':tab==='evolucao'?'Sua jornada, um dia de cada vez':tab==='treino'?'Sua proposta de musculação':tab==='dieta'?'Hábitos e alimentação':'Seu espaço'}</p></div>
 <button className={`w-10 h-10 grid place-items-center rounded-full border transition-colors ${tab==='perfil'?'text-[#D8B46B] border-[#4B545B] bg-[#212529]':'border-[#434A50] text-[#A3A8AD] hover:bg-[#212529]'}`} aria-label="Abrir perfil" onClick={()=>setTab(tab==='perfil'?'chat':'perfil')}><UserRound size={20}/></button>
 </header>
-{boot ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : bootError ? <div className="flex-1 p-8 text-center"><p className="text-amber-200">{bootError}</p><button className="mt-4 underline" onClick={()=>window.location.reload()}>Tentar novamente</button></div> : passwordRecovery ? <AuthScreen recoveryMode onFinishRecovery={()=>setPasswordRecovery(false)}/> : !session ? <AuthScreen/> : adminStatus==='loading' ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : adminStatus==='error' ? <div className="flex-1 p-6 text-red-200">Não foi possível verificar as permissões de acesso. Atualize a página ou contate o suporte.</div> : adminStatus==='admin' ? <AdminScreen userId={userId} onSignOut={()=>supabase.auth.signOut()}/> : onboardingLoading || !onboarding ? <div className="flex-1 grid place-items-center p-6 text-center">{onboardingError || 'Carregando seu perfil...'}{onboardingError&&<button className="block mt-3 underline text-[#D8B46B]" onClick={()=>supabase.auth.signOut()}>Sair da conta</button>}</div> : (!onboarding.onboarding_concluido || editingOnboarding) ? <OnboardingScreen userId={userId} initial={onboarding} onDone={data=>{const firstCompletion=!onboarding.onboarding_concluido;setOnboarding(data);setEditingOnboarding(false);setTrainingGenerationError('');setOnboardingThanks(firstCompletion);setTab(firstCompletion?'inicio':'perfil');}} onCancel={onboarding.onboarding_concluido?()=>setEditingOnboarding(false):null}/> : onboardingThanks ? <main className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex flex-col justify-center"><div className="max-w-sm mx-auto w-full text-center"><div className="w-24 h-24 rounded-full bg-[#212529] border border-[#4B545B] flex items-center justify-center mx-auto mb-6"><Check className="text-[#D8B46B]" size={48}/></div><h2 className="text-2xl font-semibold">Questionário concluído!</h2><p className="text-sm text-[#A3A8AD] mt-4 leading-relaxed">Obrigado por responder! Seu perfil foi salvo. Quando quiser, gere sua primeira proposta demonstrativa de musculação com IA.</p><button onClick={generateTraining} disabled={trainingGenerating} className="mt-8 w-full rounded-lg bg-[#D8B46B] text-[#0E1012] font-semibold px-4 py-4 disabled:opacity-50 flex justify-center items-center gap-2">{trainingGenerating?<><LoaderCircle size={18} className="animate-spin"/> Gerando proposta...</>:<><Dumbbell size={19}/> Gerar meu treino</>}</button><p className="text-xs text-[#A3A8AD] mt-4">Esta é uma simulação para testes. Não é prescrição liberada para execução.</p>{trainingGenerationError&&<p role="alert" className="mt-4 text-sm text-red-200">{trainingGenerationError}</p>}<button onClick={()=>{setOnboardingThanks(false);setTab('inicio');}} disabled={trainingGenerating} className="mt-6 text-sm text-[#D8B46B] underline disabled:opacity-40">Fazer isso depois</button></div></main> : <>
+{boot ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : bootError ? <div className="flex-1 p-8 text-center"><p className="text-amber-200">{bootError}</p><button className="mt-4 underline" onClick={()=>window.location.reload()}>Tentar novamente</button></div> : passwordRecovery ? <AuthScreen recoveryMode onFinishRecovery={()=>setPasswordRecovery(false)}/> : !session ? <AuthScreen/> : (roleUser!==userId||adminStatus==='loading') ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : adminStatus==='error' ? <div className="flex-1 p-6 text-red-200">Não foi possível verificar as permissões de acesso. Atualize a página ou contate o suporte.</div> : adminStatus==='beta' ? <CMBetaAluno key={userId} onSignOut={()=>supabase.auth.signOut()}/> : adminStatus==='bloqueado' ? <main className="p-6 space-y-4"><p>Seu acesso beta está desativado.</p><button className="underline text-[#D8B46B]" onClick={()=>supabase.auth.signOut()}>Sair</button></main> : adminStatus==='admin' ? <AdminScreen userId={userId} onSignOut={()=>supabase.auth.signOut()}/> : onboardingLoading || !onboarding ? <div className="flex-1 grid place-items-center p-6 text-center">{onboardingError || 'Carregando seu perfil...'}{onboardingError&&<button className="block mt-3 underline text-[#D8B46B]" onClick={()=>supabase.auth.signOut()}>Sair da conta</button>}</div> : (!onboarding.onboarding_concluido || editingOnboarding) ? <OnboardingScreen userId={userId} initial={onboarding} onDone={data=>{const firstCompletion=!onboarding.onboarding_concluido;setOnboarding(data);setEditingOnboarding(false);setTrainingGenerationError('');setOnboardingThanks(firstCompletion);setTab(firstCompletion?'inicio':'perfil');}} onCancel={onboarding.onboarding_concluido?()=>setEditingOnboarding(false):null}/> : onboardingThanks ? <main className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex flex-col justify-center"><div className="max-w-sm mx-auto w-full text-center"><div className="w-24 h-24 rounded-full bg-[#212529] border border-[#4B545B] flex items-center justify-center mx-auto mb-6"><Check className="text-[#D8B46B]" size={48}/></div><h2 className="text-2xl font-semibold">Questionário concluído!</h2><p className="text-sm text-[#A3A8AD] mt-4 leading-relaxed">Obrigado por responder! Seu perfil foi salvo. Quando quiser, gere sua primeira proposta demonstrativa de musculação com IA.</p><button onClick={generateTraining} disabled={trainingGenerating} className="mt-8 w-full rounded-lg bg-[#D8B46B] text-[#0E1012] font-semibold px-4 py-4 disabled:opacity-50 flex justify-center items-center gap-2">{trainingGenerating?<><LoaderCircle size={18} className="animate-spin"/> Gerando proposta...</>:<><Dumbbell size={19}/> Gerar meu treino</>}</button><p className="text-xs text-[#A3A8AD] mt-4">Esta é uma simulação para testes. Não é prescrição liberada para execução.</p>{trainingGenerationError&&<p role="alert" className="mt-4 text-sm text-red-200">{trainingGenerationError}</p>}<button onClick={()=>{setOnboardingThanks(false);setTab('inicio');}} disabled={trainingGenerating} className="mt-6 text-sm text-[#D8B46B] underline disabled:opacity-40">Fazer isso depois</button></div></main> : <>
 {tab==='inicio'&&<HomeDashboard profile={profile} subscription={subscriptionAccess} training={training} diet={diet} onNavigate={setTab}/>}
 {tab==='chat'&&<main className="flex-1 flex flex-col min-h-0">
 <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
@@ -1279,4 +1289,39 @@ function CMQuestionarioPreview({supabase,userId}){
   <div className="flex justify-between gap-3"><button type="button" className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>{setErrors({});setStep(s=>s-1);}}>Voltar</button><button type="button" disabled={busy} className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A] disabled:opacity-40" onClick={next}>{step===7?'Validar prévia':'Próxima etapa'}</button></div>
   </>}
  </section>;
+}
+
+// 10B beta: authentic account, editable TEST answers; never call plan generation.
+function cmBetaNormalize(fields,answers){
+ const out={};
+ for(const f of fields){
+  if(!cmPreviewVisible(f,answers))continue;
+  const v=answers[f.codigo];
+  if(v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0))continue;
+  out[f.codigo]=f.tipo==='numero'?Number(v):f.tipo==='lista_objetos'?v.map(item=>cmBetaNormalize(f.campos||[],item)):f.tipo==='texto'?v.trim():v;
+ }
+ return out;
+}
+function CMBetaAluno({onSignOut}){
+ const [config,setConfig]=useState(null),[answers,setAnswers]=useState({}),[step,setStep]=useState(0),[busy,setBusy]=useState(true),[message,setMessage]=useState(''),[errors,setErrors]=useState({}),[saved,setSaved]=useState(false),[review,setReview]=useState(false),[retry,setRetry]=useState(0);
+ useEffect(()=>{let active=true;setBusy(true);setMessage('');setConfig(null);setAnswers({});setStep(0);setReview(false);setErrors({});setSaved(false);
+  (async()=>{try{
+   const c=await supabase.rpc('cm_beta_anamnese',{p_acao:'config'});if(c.error)throw c.error;
+   if(c.data?.versao!=='0.1.0-rascunho'||c.data.coleta_autorizada!==false||c.data.geracao_autorizada!==false||!Array.isArray(c.data.etapas)||c.data.etapas.length!==8)throw new Error('Configuração inválida.');
+   const r=await supabase.rpc('cm_beta_anamnese',{p_acao:'consultar'});if(r.error)throw r.error;
+   if(r.data?.modo!=='beta_teste_editavel'||r.data.geracao_autorizada!==false||r.data.publicacao_autorizada!==false)throw new Error('Resposta inválida.');
+   if(active){setConfig(c.data);setAnswers(r.data.respostas||{});setSaved(r.data.registro_salvo===true);}
+  }catch(e){if(active)setMessage('Não foi possível carregar o ambiente beta. Confira a autorização e tente novamente.');}finally{if(active)setBusy(false);}})();return()=>{active=false;};
+ },[retry]);
+ const fields=config?.etapas.flatMap(s=>s.perguntas.flatMap(q=>q.configuracao.campos||[]))||[];
+ const change=(code,v)=>{setAnswers(old=>{const a={...old,[code]:v};for(const f of fields)if(!cmPreviewVisible(f,a))delete a[f.codigo];return a;});setErrors({});setReview(false);setMessage('');};
+ const next=()=>{const issues=cmValidateSteps(step===7?config.etapas:[config.etapas[step]],answers);setErrors(issues);if(Object.keys(issues).length){const first=config.etapas.findIndex(s=>s.perguntas.some(q=>(q.configuracao.campos||[]).some(f=>issues[f.codigo])));if(first>=0)setStep(first);return;}if(step===7)setReview(true);else setStep(x=>x+1);};
+ const act=async(action)=>{if(busy)return;setBusy(true);setMessage('');try{
+  const args={p_acao:action};if(action==='salvar'){const issues=cmValidateSteps(config.etapas,answers);if(Object.keys(issues).length){setErrors(issues);setReview(false);throw new Error('Revise os campos obrigatórios.');}args.p_respostas=cmBetaNormalize(fields,answers);}
+  const {data,error}=await supabase.rpc('cm_beta_anamnese',args);if(error)throw error;
+  if(data?.modo!=='beta_teste_editavel'||data.acao!==action||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||data.coleta_real_autorizada!==false||data.registro_salvo!==(action==='salvar'))throw new Error('Resposta inesperada');
+  setSaved(data.registro_salvo);setAnswers(data.respostas||{});setErrors({});setReview(action==='salvar');if(action==='limpar')setStep(0);
+  setMessage(action==='salvar'?'Respostas de teste salvas no Supabase. Atualize a página para conferir.':'Registro de teste excluído.');
+ }catch(e){setMessage(e?.code==='22023'?'O servidor rejeitou os campos. Revise as respostas.':'Não foi possível concluir. Confira a conexão e a autorização.');}finally{setBusy(false);}};
+ return <main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4"><div className="flex justify-between gap-2 items-center"><p className="text-xs font-bold text-[#D8B46B]">ALUNO BETA · 10B</p><button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair</button></div><h2 className="text-xl font-bold">Sua anamnese de teste</h2><p className="text-sm text-[#A3A8AD]">Conta real, ambiente restrito. Use somente respostas fictícias, sem informações de saúde reais ou identificadores de terceiros. Não serão gerados treinos ou dietas.</p>{message&&<p role="status" className="text-sm text-[#D8B46B]">{message}</p>}{!config?(busy?<p>Carregando...</p>:<button className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button>):<><div className="flex flex-wrap gap-2"><button className={cmPreviewBtn} disabled={busy} onClick={()=>setRetry(x=>x+1)}>Consultar salvo</button><button className={cmPreviewBtn} disabled={busy||!saved} onClick={()=>{if(window.confirm('Excluir as respostas de teste desta conta?'))act('limpar');}}>Excluir teste</button></div>{saved&&<p className="text-xs text-[#D8B46B]">Há um registro de teste salvo nesta conta.</p>}{review?<section className="border border-[#434A50] rounded-lg p-4 space-y-3"><h3 className="font-semibold">Questionário validado localmente</h3><p className="text-sm">Salve as respostas fictícias preenchidas. A validação técnica não equivale a consentimento real ou avaliação clínica.</p><button className="w-full bg-[#D8B46B] text-[#14171A] rounded-lg p-3 font-bold disabled:opacity-50" disabled={busy} onClick={()=>act('salvar')}>Salvar respostas de teste</button><button className={cmPreviewBtn} disabled={busy} onClick={()=>setReview(false)}>Editar respostas</button></section>:<><p className="text-sm text-[#A3A8AD]">Etapa {step+1} de 8</p><div className="h-2 rounded-full bg-[#30353A] overflow-hidden"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)*12.5}%`}}/></div><h3 className="font-semibold">{config.etapas[step].titulo_etapa}</h3><fieldset disabled={busy} className="space-y-3">{config.etapas[step].perguntas.flatMap(q=>q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="p-3 bg-[#1B1E22] border border-[#30353A] rounded-lg"><CampoPreview field={f} id="beta" value={answers[f.codigo]} onChange={v=>change(f.codigo,v)}/>{errors[f.codigo]&&<p role="alert" className="text-xs text-red-300 mt-2">{errors[f.codigo]}</p>}</div>)}</fieldset><div className="flex justify-between"><button className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>setStep(x=>x-1)}>Voltar</button><button className="bg-[#D8B46B] text-[#14171A] rounded-lg px-4 py-2 font-bold" disabled={busy} onClick={next}>{step===7?'Validar respostas':'Próxima etapa'}</button></div></>}</>}</main>;
 }
