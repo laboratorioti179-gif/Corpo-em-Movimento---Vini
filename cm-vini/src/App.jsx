@@ -575,163 +575,25 @@ className="w-full text-left flex items-center justify-between gap-2 text-sm font
 }
 
 function AdminScreen({userId,onSignOut}){
-const [section,setSection]=useState('atendimento');
-const [loading,setLoading]=useState(true);
-const [error,setError]=useState('');
-const [records,setRecords]=useState({profiles:[],onboarding:[],treinos:[],dietas:[],checkins:[]});
-const [exerciseLookup,setExerciseLookup]=useState({});
-const [exerciseError,setExerciseError]=useState('');
-const [filter,setFilter]=useState('');
-const [selected,setSelected]=useState(null);
-const [expanded,setExpanded]=useState(false);
-
-async function refresh(){
-setLoading(true);setError('');
-try{
-// Cada SELECT é limitado pelas políticas RLS do Supabase.
-const tables=[
-['profiles','id,nome,email,phone,role,is_admin,foto_url'],
-['onboarding_respostas','*'],
-['planos_treino','id,user_id,status,treino_json,created_at,revisao_status,revisado_por,revisado_em,motivo_rejeicao,metodologia_aprovada'],
-['cm_planos_alimentares','id,user_id,status,plano_json,created_at'],
-['cm_treino_checkins','id,user_id,plano_id,semana_inicio,dia_semana,concluido,created_at']
-];
-const results=await Promise.all(tables.map(async ([name,fields])=>{
-const {data,error}=await supabase.from(name).select(fields).limit(1000);
-if(error)throw new Error(name+': '+error.message);
-return data||[];
-}));
-const next=Object.fromEntries(tables.map(([name],i)=>[name==='onboarding_respostas'?'onboarding':name==='planos_treino'?'treinos':name==='cm_planos_alimentares'?'dietas':name==='cm_treino_checkins'?'checkins':name,results[i]]));
-next.treinos=next.treinos.filter(t=>t.treino_json?.demonstrativo!==true&&t.treino_json?.teste_interno!==true);
-const visiblePlanIds=new Set(next.treinos.filter(t=>t.status==='publicado'&&t.metodologia_aprovada===true&&t.revisao_status==='aprovado').map(t=>t.id));
-next.checkins=next.checkins.filter(c=>visiblePlanIds.has(c.plano_id));
-next.dietas=next.dietas.filter(d=>d.plano_json?.demonstrativo!==true&&d.plano_json?.teste_interno!==true);
-setRecords(next);
-// Busca apenas os nomes dos exercícios presentes nos planos carregados.
-const exerciseIds=[...new Set(results[2].flatMap(plan =>
-(Array.isArray(plan.treino_json?.dias)?plan.treino_json.dias:[])
-.flatMap(day => (Array.isArray(day.exercicios)?day.exercicios:[])
-.map(ex => ex.exercicio_id))
-).filter(Boolean))];
-if(exerciseIds.length){
-const {data:library,error:libraryError}=await supabase
-.from('biblioteca_exercicios')
-.select('id,nome,grupo_muscular')
-.in('id',exerciseIds);
-if(libraryError){
-setExerciseLookup({});
-setExerciseError('Não foi possível carregar os nomes dos exercícios: '+libraryError.message);
-}else{
-setExerciseLookup(Object.fromEntries((library||[]).map(ex=>[ex.id,ex])));
-setExerciseError('');
-}
-}else{
-setExerciseLookup({});
-setExerciseError('');
-}
-}catch(err){setError(err.message||'Falha ao carregar os indicadores.');}
-finally{setLoading(false);}
-}
-useEffect(()=>{refresh();},[userId]);
-const {profiles,onboarding,treinos,dietas,checkins}=records;
-const students=profiles.filter(p=>!(p.is_admin||p.role==='admin'||p.role==='professor'));
-const search=filter.trim().toLocaleLowerCase('pt-BR');
-const results=students.filter(p=>`${p.nome||''} ${p.email||''}`.toLocaleLowerCase('pt-BR').includes(search));
-const person=id=>profiles.find(p=>p.id===id);
-const name=id=>person(id)?.nome||person(id)?.email||'Conta sem nome cadastrado';
-const fmt=date=>date?new Date(date).toLocaleDateString('pt-BR'):'—';
-const selectedProfile=person(selected);
-const selectedOnboarding=onboarding.filter(x=>x.user_id===selected).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))[0];
-const selectedWorkouts=treinos.filter(x=>x.user_id===selected);
-const selectedDiets=dietas.filter(x=>x.user_id===selected);
-const selectedCheckins=checkins.filter(x=>x.user_id===selected&&x.concluido);
-const card='rounded-lg border border-[#30353A] bg-[#1B1E22] p-4';
-const tabs=[['resumo','Resumo',BarChart3],['alunos','Alunos',Users],['treinos','Treinos',Dumbbell],['revisao','Revisão',ShieldCheck],['dietas','Dietas',Utensils],['evolucao','Evolução',TrendingUp],['rankings','Rankings',Trophy],['atendimento','Atendimento',MessageCircle]];
-return <main className="flex-1 min-h-0 flex flex-col">
-<div className="px-5 pt-5 pb-3 border-b border-[#30353A] shrink-0">
-<div className="flex items-center justify-between gap-3"><div><div className="flex items-center gap-2 text-[#D8B46B] text-xs r"><ShieldCheck size={15}/> Área restrita</div><h2 className="text-xl font-semibold mt-1">Painel Administrativo</h2></div><div className="flex gap-2"><button aria-label="Atualizar indicadores" onClick={refresh} disabled={loading} className="border border-[#434A50] rounded-lg p-2"><RefreshCw size={19} className={loading?'animate-spin':''}/></button><button aria-label="Sair da conta" onClick={onSignOut} className="border border-[#434A50] rounded-lg p-2"><LogOut size={19}/></button></div></div>
-<div className="mt-4 flex gap-2 overflow-x-auto pb-1">{tabs.map(([id,label,Icon])=><button key={id} onClick={()=>{setSection(id);setSelected(null);setExpanded(false);}} className={`shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs border ${section===id?'bg-[#D8B46B] text-[#14171A] border-[#D8B46B]':'bg-[#1B1E22] border-[#434A50] text-[#A3A8AD]'}`}><Icon size={15}/>{label}</button>)}</div>
-</div>
-<div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-4">
-{exerciseError&&<div role="alert" className="p-3 bg-amber-950/40 text-amber-100 text-sm rounded-lg">{exerciseError}</div>}
-{error&&<div role="alert" className="p-3 bg-red-950/50 text-red-100 text-sm rounded-lg">{error}</div>}
-{loading&&<p className="text-sm text-[#A3A8AD]">Carregando dados do painel...</p>}
-{!loading&&<>
-{section==='atendimento'&&<CMEquipeAtendimento/>}
-{section==='resumo'&&<>
-<div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold text-lg">Visão geral</h3><p className="text-xs text-[#A3A8AD] mt-1">Informações dos registros acessíveis ao administrador.</p></div><span className="text-[10px] text-[#D8B46B] border border-[#434A50] rounded-full px-2 py-1 shrink-0">Atualização manual</span></div>
-{(()=>{
-const studentIds=new Set(students.map(p=>p.id));
-const studentOnboarding=onboarding.filter(x=>studentIds.has(x.user_id)&&x.onboarding_concluido===true);
-const answeredStudents=new Set(studentOnboarding.map(x=>x.user_id)).size;
-const published=treinos.filter(t=>t.status==='publicado'&&t.treino_json?.demonstrativo!==true);
-const drafts=treinos.filter(t=>t.status==='rascunho');
-const realDiet=dietas.filter(d=>d.status==='aprovado');
-const pendingDiet=dietas.filter(d=>d.status!=='aprovado');
-const evo=cmEvolutionStats(checkins,treinos);
-const completedUsers=new Set(checkins.filter(c=>c.concluido).map(c=>c.user_id)).size;
-const activity=[
-...treinos.map(t=>({id:'t'+t.id,when:t.created_at,label:'Plano de treino registrado',detail:name(t.user_id),type:t.treino_json?.demonstrativo===true?'demonstrativo':t.status})),
-...dietas.map(d=>({id:'d'+d.id,when:d.created_at,label:'Plano alimentar registrado',detail:name(d.user_id),type:d.status})),
-...checkins.filter(c=>c.concluido).map(c=>({id:'c'+c.id,when:c.created_at,label:'Marcação de treino',detail:name(c.user_id),type:treinos.find(t=>t.id===c.plano_id)?.treino_json?.demonstrativo===true?'demonstrativo':'Autorregistro'}))
-].filter(x=>x.when).sort((a,b)=>String(b.when).localeCompare(String(a.when))).slice(0,6);
-const metrics=[
-[students.length,'Alunos cadastrados',Users],
-[answeredStudents,'Questionários concluídos',Check],
-[published.length,'Treinos publicados',Dumbbell],
-[drafts.length,'Treinos em rascunho',Activity],
-[realDiet.length,'Dietas com status aprovado',Utensils],
-[pendingDiet.length,'Dietas em rascunho/outros',BarChart3],
-[evo.weekReal,'Treinos marcados nesta semana',TrendingUp]
-];
-return <>
-<div className="grid grid-cols-2 gap-3">{metrics.map(([value,label,Icon])=><div className={card} key={label}><Icon size={18} className="text-[#D8B46B]"/><p className="text-3xl font-semibold text-[#F2F3F4] mt-2">{value}</p><p className="text-xs text-[#A3A8AD] mt-1 leading-snug">{label}</p></div>)}</div>
-<section className={card}><h3 className="font-semibold">Cadastros e acompanhamento</h3><p className="text-xs text-[#A3A8AD] mt-2">{answeredStudents} de {students.length} aluno(s) com questionário concluído.</p><div className="w-full h-3 mt-3 rounded-full overflow-hidden bg-[#14171A]"><div className="h-full rounded-full bg-[#D8B46B]" style={{width:`${students.length?Math.min(100,answeredStudents/students.length*100):0}%`}}/></div><p className="text-xs text-[#A3A8AD] mt-2">{completedUsers} conta(s) possuem ao menos uma marcação registrada no histórico consultado (incluindo simulações).</p></section>
-<section className={card}><h3 className="font-semibold mb-3">Frequência nas últimas semanas</h3><CmEvolutionChart stats={evo}/><p className="text-xs text-[#A3A8AD] mt-3">Marcações são registros declarados; simulações aparecem separadas dos planos publicados.</p></section>
-<section className={card}><h3 className="font-semibold">Atividade recente</h3>{activity.length?<div className="mt-3 space-y-3">{activity.map(item=><div className="border-b border-[#30353A] pb-3 last:border-0 last:pb-0" key={item.id}><div className="flex items-start justify-between gap-2"><p className="text-sm font-medium">{item.label}</p><span className="text-[10px] text-[#D8B46B] shrink-0">{fmt(item.when)}</span></div><p className="text-xs text-[#A3A8AD] mt-1">{item.detail} · {item.type||'Registrado'}</p></div>)}</div>:<p className="text-sm text-[#A3A8AD] mt-2">Nenhuma atividade recente disponível.</p>}</section>
-</>;
-})()}
-</>}
-{section==='alunos'&&<>
-<label className="flex gap-2 items-center px-3 rounded-lg border border-[#434A50] bg-[#14171A]"><Search size={18} className="text-[#A3A8AD]"/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Buscar aluno por nome ou e-mail" className="bg-transparent w-full outline-none py-3 text-sm"/></label>
-<p className="text-xs text-[#A3A8AD]">{results.length} aluno(s) encontrado(s)</p>
-{results.map(p=><button key={p.id} onClick={()=>{setSelected(p.id);setExpanded(false);}} className="w-full text-left rounded-lg border border-[#30353A] bg-[#1B1E22] p-4 flex justify-between items-center"><span className="min-w-0"><strong className="block text-sm truncate">{p.nome||'Nome não informado'}</strong><span className="block text-xs text-[#A3A8AD] truncate mt-1">{p.email}</span></span><Eye className="shrink-0 text-[#D8B46B]" size={18}/></button>)}
-{selectedProfile&&<AdminStudentDetails
-profile={selectedProfile}
-onboarding={selectedOnboarding}
-workouts={selectedWorkouts}
-diets={selectedDiets}
-checkins={selectedCheckins}
-exerciseLookup={exerciseLookup}
-onClose={()=>setSelected(null)}
-/>}
-</>}
-{section==='rankings'&&<AdminRankings/>}
-{section==='treinos'&&<><p className="text-sm text-[#A3A8AD]">Planos cadastrados — consulta administrativa.</p>{[...treinos].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).map(p=><article className={card} key={p.id}><p className="font-medium">{p.treino_json?.titulo||'Plano de treino'}</p><p className="text-xs text-[#A3A8AD] mt-1">{name(p.user_id)} · {fmt(p.created_at)}</p><p className="text-xs text-[#D8B46B] mt-2">{p.treino_json?.demonstrativo?'Treino demonstrativo — não liberado para execução':p.status}</p></article>)}{!treinos.length&&<p className="text-sm text-[#A3A8AD]">Nenhum plano encontrado.</p>}</>}
-{section==='revisao'&&<AdminTrainingReview treinos={treinos} profiles={profiles} onboarding={onboarding} exerciseLookup={exerciseLookup} onUpdated={refresh}/> }
-{section==='dietas'&&<><p className="text-sm text-[#A3A8AD]">Planos alimentares cadastrados — consulta administrativa.</p>{[...dietas].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).map(p=><article className={card} key={p.id}><p className="font-medium">{p.plano_json?.titulo||'Plano alimentar'}</p><p className="text-xs text-[#A3A8AD] mt-1">{name(p.user_id)} · {fmt(p.created_at)}</p><p className="text-xs text-[#D8B46B] mt-2">{p.status==='aprovado'?'Registrado como aprovado':'Rascunho demonstrativo'}</p></article>)}{!dietas.length&&<p className="text-sm text-[#A3A8AD]">Nenhum plano encontrado.</p>}</>}
-{section==='evolucao'&&<>
-<p className="text-sm text-[#A3A8AD]">Frequência e histórico com separação entre planos publicados e simulações.</p>
-{(()=>{const all=cmEvolutionStats(checkins,treinos);return <>
-<div className="grid grid-cols-2 gap-3">
-<div className={card}><p className="text-xs text-[#A3A8AD]">Treinos registrados nesta semana</p><p className="text-3xl text-[#D8B46B] mt-2">{all.weekReal}</p></div>
-<div className={card}><p className="text-xs text-[#A3A8AD]">Simulações nesta semana</p><p className="text-3xl text-[#A3A8AD] mt-2">{all.weekDemo}</p></div>
-</div>
-<CmEvolutionChart stats={all}/>
-{all.unknownTotal>0&&<p className="text-xs text-[#D8B46B]">{all.unknownTotal} marcação(ões) sem plano identificado, não contabilizadas.</p>}
-</>;})()}
-<h3 className="font-semibold">Por aluno</h3>
-{students.map(p=>{const x=cmEvolutionStats(checkins.filter(c=>c.user_id===p.id),treinos.filter(t=>t.user_id===p.id));return <div className={card} key={p.id}><p className="font-medium text-sm">{p.nome||p.email}</p><p className="text-xs text-[#A3A8AD] mt-2">Esta semana: {x.weekReal} treino(s) registrado(s) · {x.weekDemo} simulação(ões)</p><p className="text-xs text-[#A3A8AD] mt-1">Histórico: {x.realTotal} registros · {x.demoTotal} simulações</p></div>})}
-<p className="text-xs text-[#A3A8AD]">Autorregistros não comprovam a realização física dos exercícios.</p>
-</>}
-<p className="text-xs text-[#858B91] leading-relaxed">Indicadores calculados com até 1.000 registros por tabela; não representam necessariamente a base completa. O acesso é condicionado às políticas do Supabase.</p>
-</>}
-</div>
-
-  </main>;
+ const [section,setSection]=useState('alunos'),[data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const alive=useRef(false),running=useRef(false);
+ async function refresh(){
+  if(running.current)return;running.current=true;setBusy(true);setError('');
+  try{const {data:d,error:e}=await supabase.rpc('cm_admin_resumo_atual');if(e)throw e;if(!d||typeof d.alunos_ativos!=='number'||!d.filas)throw new Error('Resposta inválida');if(alive.current)setData(d);}
+  catch(e){if(alive.current)setError(e.message||'Não foi possível carregar os indicadores.');}
+  finally{running.current=false;if(alive.current)setBusy(false);}
+ }
+ useEffect(()=>{alive.current=true;refresh();return()=>{alive.current=false;};},[userId]);
+ useEffect(()=>{if(section==='resumo')refresh();},[section]);
+ const metrics=[['alunos_ativos','Alunos ativos',Users],['anamneses','Anamneses preenchidas',Check],['alunos_avaliados','Alunos avaliados',Activity],['solicitacoes_abertas','Solicitações novas',MessageCircle],['treinos_publicados','Treinos publicados',Dumbbell],['dietas_publicadas','Dietas publicadas',Utensils],['rascunhos','Planejamentos em elaboração',ShieldCheck],['registros_hoje','Itens registrados hoje',TrendingUp]];
+ const queueLabels={pendente:'Pendente',processando:'Processando',referencias_prontas:'Referências prontas',respondida:'Respondida',encaminhada:'Encaminhada',falhou:'Falhou'};
+ return <main className="flex-1 min-h-0 flex flex-col">
+ <div className="px-5 pt-5 pb-3 border-b border-[#30353A] shrink-0"><div className="flex items-center justify-between gap-3"><div><p className="flex items-center gap-2 text-xs text-[#D8B46B]"><ShieldCheck size={15}/> Área restrita</p><h2 className="text-xl font-semibold mt-1">Painel Administrativo</h2></div><button type="button" aria-label="Sair da conta" onClick={onSignOut} className="border border-[#434A50] rounded-lg p-2"><LogOut size={19}/></button></div><div className="mt-4 flex gap-2">{[['alunos','Alunos e planejamentos'],['resumo','Resumo']].map(([id,label])=><button type="button" key={id} aria-current={section===id?'page':undefined} onClick={()=>setSection(id)} className={`px-3 py-2 rounded-lg text-sm border ${section===id?'bg-[#D8B46B] text-[#14171A] border-[#D8B46B]':'bg-[#1B1E22] border-[#434A50] text-[#A3A8AD]'}`}>{label}</button>)}</div></div>
+ <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-4">
+ {section==='alunos'?<CMEquipeAtendimento/>:<><div className="flex items-center justify-between"><h3 className="font-semibold">Visão geral</h3><button type="button" onClick={refresh} disabled={busy} className={cmPreviewBtn}><RefreshCw size={16} className={busy?'animate-spin':''}/> Atualizar</button></div>{error&&<p role="alert" className="text-sm text-red-200">{error}</p>}{!data&&busy&&<p className="text-sm">Carregando indicadores…</p>}{data&&<><div className="grid grid-cols-2 gap-3">{metrics.map(([key,label,Icon])=><div key={key} className={cmAreaCard}><Icon size={18} className="text-[#D8B46B]"/><p className="text-2xl font-semibold mt-2">{data[key]}</p><p className="text-xs text-[#A3A8AD]">{label}</p></div>)}</div><section className={cmAreaCard}><h3 className="font-semibold">Processamento das automações</h3><p className="text-xs text-[#A3A8AD]">Contagens acumuladas por situação. Não indicam disponibilidade do servidor em tempo real.</p>{[['treino','Treinamento'],['dieta','Alimentação'],['chat','Chat']].map(([key,label])=><div key={key} className="border-t border-[#434A50] pt-3"><h4 className="font-medium">{label}</h4><div className="flex flex-wrap gap-2 mt-2">{Object.entries(data.filas[key]||{}).length?Object.entries(data.filas[key]).map(([status,n])=><span key={status} className="rounded-md border border-[#434A50] px-2 py-1 text-xs">{queueLabels[status]||status}: {n}</span>):<span className="text-xs text-[#A3A8AD]">Nenhuma tarefa registrada</span>}</div></div>)}</section></>}</>}
+ </div></main>;
 }
 
-// Additive subscription selection: records a pending plan only; no payment is collected here.
 function SubscriptionScreen({userId}){
 const [plans,setPlans]=useState([]);const [subscription,setSubscription]=useState(null);
 const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
