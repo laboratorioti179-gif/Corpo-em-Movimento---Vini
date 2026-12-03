@@ -42,389 +42,17 @@ const weekMonday=(value=new Date())=>{const d=new Date(value);d.setHours(12,0,0,
 const localDate=(d=new Date())=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const weekdayIndex=(s)=>{const n=String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();return ['domingo','segunda','terca','quarta','quinta','sexta','sabado'].findIndex(x=>n.includes(x));};
 
-export default function App() {
-const [session,setSession] = useState(null);
-const [adminStatus,setAdminStatus] = useState('loading');
-const [roleUser,setRoleUser] = useState(null);
-const [boot,setBoot] = useState(true);
-const [bootError,setBootError] = useState('');
-const [passwordRecovery,setPasswordRecovery] = useState(false);
-const [onboarding,setOnboarding] = useState(null);
-const [onboardingLoading,setOnboardingLoading] = useState(false);
-const [onboardingError,setOnboardingError] = useState('');
-const [editingOnboarding,setEditingOnboarding] = useState(false);
-const [tab,setTab] = useState('inicio');
-const [messages,setMessages] = useState([]);
-const [draft,setDraft] = useState('');
-const [sending,setSending] = useState(false);
-const [chatError,setChatError] = useState('');
-const [logs,setLogs] = useState([]);
-const [logError,setLogError] = useState('');
-const [training,setTraining] = useState(null);
-const [trainingExercises,setTrainingExercises] = useState({});
-const [trainingLoading,setTrainingLoading] = useState(false);
-const [trainingError,setTrainingError] = useState('');
-const [trainingGenerating,setTrainingGenerating] = useState(false);
-const [trainingGenerationError,setTrainingGenerationError] = useState('');
-const [onboardingThanks,setOnboardingThanks] = useState(false);
-const [profile,setProfile] = useState(null);
-const [subscriptionAccess,setSubscriptionAccess] = useState(null);
-const [photoUrl,setPhotoUrl] = useState('');
-const [diet,setDiet] = useState(null);
-const [dietLoading,setDietLoading] = useState(false);
-const [dietGenerating,setDietGenerating] = useState(false);
-const [dietError,setDietError] = useState('');
-const [checkins,setCheckins] = useState([]);
-const [checkinBusy,setCheckinBusy] = useState(false);
-const [checkinError,setCheckinError] = useState('');
-const [resetConfirm,setResetConfirm] = useState(false);
-const [trainingDayIndex,setTrainingDayIndex] = useState(0);
-const trainingTouchStart = useRef(null);
-const bottom = useRef(null);
-const today = new Date().toLocaleDateString('en-CA');
-
-useEffect(()=>{
-let alive=true;
-const {data:{subscription}}=supabase.auth.onAuthStateChange((event,next)=>{
-if(!alive)return;
-setSession(next);
-if(event==='PASSWORD_RECOVERY')setPasswordRecovery(true);
-if(event==='SIGNED_OUT'){
-setMessages([]);setLogs([]);setTraining(null);setTrainingExercises({});setTab('inicio');setOnboarding(null);setEditingOnboarding(false);setOnboardingThanks(false);setTrainingGenerationError('');setProfile(null);setPhotoUrl('');setDiet(null);setCheckins([]);setAdminStatus('loading');
-}
-});
-(async()=>{
-try{
-const {data,error}=await supabase.auth.getSession();
-if(error)throw error;
-if(alive)setSession(data.session);
-}catch(err){if(alive)setBootError('Erro ao verificar sua sessão: '+(err.message||'erro desconhecido'));}
-finally{if(alive)setBoot(false);}
-})();
-return()=>{alive=false;subscription.unsubscribe();};
-},[]);
-
-const userId=session?.user?.id;
-useEffect(()=>{
-if(!userId){setAdminStatus('loading');return;}
-let active=true;
-setAdminStatus('loading');
-(async()=>{
-try {
-const {data:beta,error:be}=await supabase.rpc('cm_beta_status');
-if(be||!['normal','beta','bloqueado'].includes(beta))throw new Error('Permissão beta indisponível');
-let role=beta;
-if(beta==='normal'){
- const {data,error}=await supabase.rpc('cm_is_admin');
- if(error)throw error;
- role=data===true?'admin':'student';
-}
-if(active){setRoleUser(userId);setAdminStatus(role);}
-}catch(e){if(active){setRoleUser(userId);setAdminStatus('error');}}
-})();
-return ()=>{active=false;};
-},[userId]);
-useEffect(()=>{
-if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus)){setOnboarding(null);setOnboardingLoading(false);return;}
-let active=true;
-setOnboarding(null);setOnboardingLoading(true);setOnboardingError('');
-(async()=>{
-const {data,error}=await supabase.from('onboarding_respostas').select('*')
-.eq('user_id',userId).order('created_at',{ascending:false}).limit(1);
-if(!active)return;
-if(error)setOnboardingError('Não foi possível carregar o questionário: '+error.message);
-else setOnboarding(data?.[0]||{onboarding_concluido:false});
-setOnboardingLoading(false);
-})();
-return()=>{active=false;};
-},[userId,roleUser,adminStatus]);
-
-useEffect(()=>{
-if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus)){setSubscriptionAccess(null);return;}
-let active=true;
-supabase.from('cm_assinaturas').select('plano_codigo,status').eq('user_id',userId).maybeSingle()
-.then(({data,error})=>{if(active)setSubscriptionAccess(error?null:data||null);});
-return()=>{active=false;};
-},[userId,roleUser,adminStatus]);
-
-useEffect(()=>{
-if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus))return;
-setMessages([]);setLogs([]);setChatError('');setLogError('');
-let active=true;
-(async()=>{
-const [{data:hist,error:herr},{data:records,error:lerr}]=await Promise.all([
-supabase.from('cm_chat_messages').select('id,role,content,created_at').eq('user_id',userId).order('created_at',{ascending:true}).limit(200),
-supabase.from('cm_habit_logs').select('id,habit,day').eq('user_id',userId).order('day',{ascending:false}).limit(300)
-]);
-if(!active)return;
-if(herr)setChatError('Erro ao buscar histórico: '+herr.message);else setMessages(hist||[]);
-if(lerr)setLogError('Erro ao buscar evolução: '+lerr.message);else setLogs(records||[]);
-})();
-return()=>{active=false;};
-},[userId,roleUser,adminStatus]);
-useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth'});},[messages,sending,tab]);
-
-useEffect(()=>{
-if(!userId||roleUser!==userId||!['student','admin'].includes(adminStatus))return;
-let active=true;
-(async()=>{
-const {data,error}=await supabase.from('profiles').select('id,nome,email,phone,foto_url').eq('id',userId).maybeSingle();
-if(!active)return;
-if(!error)setProfile(data||{id:userId,nome:session?.user?.user_metadata?.full_name||'',email:session?.user?.email||'',phone:'',foto_url:null});
-})();
-return()=>{active=false;};
-},[userId,roleUser,adminStatus]);
-
-useEffect(()=>{
-let active=true;
-if(!profile?.foto_url){setPhotoUrl('');return;}
-(async()=>{
-const {data,error}=await supabase.storage.from('cm-avatars').createSignedUrl(profile.foto_url,3600);
-if(active)setPhotoUrl(error?'':data.signedUrl);
-})();
-return()=>{active=false;};
-},[profile?.foto_url]);
-
-async function loadCheckins(){
-if(!userId)return;
-const {data,error}=await supabase.from('cm_treino_checkins').select('id,plano_id,dia_semana,semana_inicio,concluido,created_at').eq('user_id',userId).order('created_at',{ascending:false}).limit(1000);
-if(error){setCheckinError(error.message);return;}
-setCheckinError('');setCheckins(data||[]);
-}
-
-async function toggleCheckin(day){
-if(!userId||!training||checkinBusy)return;
-const dayIndex=weekdayIndex(day.dia);
-if(dayIndex<0){setCheckinError('Dia da semana inválido.');return;}
-const week=weekMonday();
-const item=checkins.find(x=>x.plano_id===training.id&&x.semana_inicio===week&&x.dia_semana===dayIndex);
-setCheckinBusy(true);setCheckinError('');
-try{
-if(item){
-const {error}=await supabase.from('cm_treino_checkins').delete().eq('id',item.id).eq('user_id',userId);
-if(error)throw error;
-}else{
-const {error}=await supabase.from('cm_treino_checkins').insert({user_id:userId,plano_id:training.id,dia_semana:dayIndex,semana_inicio:week,concluido:true});
-if(error)throw error;
-}
-await loadCheckins();
-}catch(e){setCheckinError(e.message||'Não foi possível atualizar o registro.');}
-finally{setCheckinBusy(false);}
-}
-
-async function resetWeek(){
-if(!userId||!training||checkinBusy)return;
-setCheckinBusy(true);setCheckinError('');
-try{
-const {error}=await supabase.from('cm_treino_checkins').delete().eq('user_id',userId).eq('plano_id',training.id).eq('semana_inicio',weekMonday());
-if(error)throw error;
-await loadCheckins();setResetConfirm(false);
-}catch(e){setCheckinError(e.message||'Erro ao zerar semana.');}
-finally{setCheckinBusy(false);}
-}
-
-async function loadDiet(){
-if(!userId)return;
-setDietLoading(true);setDietError('');
-try{
-const {data,error}=await supabase.from('cm_planos_alimentares').select('id,plano_json,status,created_at').eq('user_id',userId).order('created_at',{ascending:false}).limit(1);
-if(error)throw error;
-setDiet(data?.[0]||null);
-}catch(e){setDietError(e.message||'Erro ao carregar orientações alimentares.');}
-finally{setDietLoading(false);}
-}
-
-async function generateDiet(){
-if(!userId||dietGenerating)return;
-setDietGenerating(true);setDietError('');
-try{
-const {data:{session:latest},error}=await supabase.auth.getSession();
-if(error||!latest||latest.user?.id!==userId)throw new Error('Faça login novamente.');
-const response=await fetch(`${URL}/functions/v1/cm-gerar-dieta-demo`,{
-method:'POST',headers:{'Content-Type':'application/json',apikey:KEY,Authorization:`Bearer ${latest.access_token}`},body:'{}'
-});
-const result=await response.json().catch(()=>null);
-if(!response.ok||!result?.success)throw new Error(result?.error||'Não foi possível gerar as orientações.');
-await loadDiet();
-}catch(e){setDietError(e.message||'Falha na geração.');}
-finally{setDietGenerating(false);}
-}
-
-async function loadTraining(){
-if(!userId)return;
-setTrainingLoading(true);setTrainingError('');
-try{
-const {data:plans,error:planError}=await supabase.from('planos_treino')
-.select('id,status,treino_json,created_at').eq('user_id',userId)
-.order('created_at',{ascending:false}).limit(20);
-if(planError)throw planError;
-const plan=(plans||[]).find(x=>x.status==='publicado') ||
-(plans||[]).find(x=>x.status==='rascunho'&&x.treino_json?.demonstrativo===true) || null;
-const days=Array.isArray(plan?.treino_json?.dias)?plan.treino_json.dias:[];
-const ids=[...new Set(days.flatMap(d=>Array.isArray(d.exercicios)?d.exercicios.map(e=>e.exercicio_id):[]).filter(Boolean))];
-let lookup={};
-if(ids.length){
-const {data:items,error:exerciseError}=await supabase.from('biblioteca_exercicios')
-.select('id,nome,grupo_muscular,equipamento,instrucoes,observacoes_seguranca')
-.in('id',ids).eq('ativo',true);
-if(exerciseError)throw exerciseError;
-lookup=Object.fromEntries((items||[]).map(e=>[e.id,e]));
-}
-setTraining(plan);setTrainingExercises(lookup);
-}catch(err){setTrainingError(err.message||'Erro ao carregar treino.');}
-finally{setTrainingLoading(false);}
-}
-
-async function generateTraining(){
-if(!userId || !onboarding?.onboarding_concluido || trainingGenerating)return;
-setTrainingGenerationError('');
-setTrainingGenerating(true);
-try{
-const {data:{session:latest},error:sessionError}=await supabase.auth.getSession();
-if(sessionError || !latest || latest.user?.id!==userId){
-throw new Error('Sua sessão expirou. Entre novamente na sua conta.');
-}
-const response=await fetch(`${URL}/functions/v1/cm-gerar-treino-demo`,{
-method:'POST',
-headers:{'Content-Type':'application/json',apikey:KEY,Authorization:`Bearer ${latest.access_token}`},
-body:JSON.stringify({})
-});
-const result=await response.json().catch(()=>null);
-if(!response.ok || !result?.success){
-throw new Error(result?.error || 'Não foi possível gerar a proposta agora.');
-}
-await loadTraining();
-setOnboardingThanks(false);
-setTab('treino');
-}catch(error){
-setTrainingGenerationError(error?.message || 'Não foi possível gerar a proposta.');
-}finally{
-setTrainingGenerating(false);
-}
-}
-
-useEffect(()=>{
-if(userId&&roleUser===userId&&adminStatus==='student'&&onboarding?.onboarding_concluido){loadTraining();loadCheckins();loadDiet();}
-// Atualiza quando a identidade ou conclusão do questionário mudar.
-},[userId,roleUser,adminStatus,onboarding?.onboarding_concluido]);
-
-async function send(value=draft){
-const message=value.trim();
-if(!message||sending||!session)return;
-setDraft('');setChatError('');setSending(true);
-const tempId='pending-'+Date.now();
-setMessages(v=>[...v,{id:tempId,role:'user',content:message,created_at:new Date().toISOString()}]);
-try {
-const {data:{session:latest},error:sErr}=await supabase.auth.getSession();
-if(sErr||!latest)throw new Error('Sessão indisponível. Atualize a página.');
-const res=await fetch(`${URL}/functions/v1/cm-chat`,{method:'POST',headers:{apikey:KEY,Authorization:`Bearer ${latest.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({message})});
-const body=await res.json().catch(()=>({}));
-if(!res.ok||!body.reply)throw new Error(body.error||'O chat não conseguiu responder.');
-const {data,error}=await supabase.from('cm_chat_messages').select('id,role,content,created_at').eq('user_id',userId).order('created_at',{ascending:true}).limit(200);
-if(error)throw error;
-setMessages(data||[]);
-}catch(err){setMessages(v=>v.filter(m=>m.id!==tempId));setDraft(message);setChatError(err.message||'Erro ao enviar mensagem.');}
-finally{setSending(false);}
-}
-
-async function toggleHabit(habit){
-if(!userId)return;
-setLogError('');
-const found=logs.find(x=>x.day===today&&x.habit===habit);
-if(found){
-const {error}=await supabase.from('cm_habit_logs').delete().eq('id',found.id).eq('user_id',userId);
-if(error)setLogError(error.message);else setLogs(v=>v.filter(x=>x.id!==found.id));
-}else{
-const {data,error}=await supabase.from('cm_habit_logs').insert({user_id:userId,habit,day:today}).select('id,habit,day').single();
-if(error)setLogError(error.message);else setLogs(v=>[data,...v]);
-}
-}
-const doneToday=DAILY.filter(h=>logs.some(r=>r.day===today&&r.habit===h.key)).length;
-const last7=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(6-i));return {day:d.toLocaleDateString('en-CA'),label:d.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')};});
-const attended=last7.filter(d=>logs.some(l=>l.day===d.day)).length;
-const weekRecords=checkins.filter(x=>x.plano_id===training?.id&&x.semana_inicio===weekMonday()&&x.concluido);
-const plannedDays=Array.isArray(training?.treino_json?.dias)?training.treino_json.dias:[];
-const activeTrainingDay=plannedDays[trainingDayIndex]||null;
-useEffect(()=>{setTrainingDayIndex(0);},[training?.id]);
-useEffect(()=>{if(trainingDayIndex>=plannedDays.length)setTrainingDayIndex(Math.max(0,plannedDays.length-1));},[trainingDayIndex,plannedDays.length]);
-const weekCount=new Set(weekRecords.map(x=>x.dia_semana)).size;
-const totalChecks=checkins.filter(x=>x.concluido && x.plano_id===training?.id).length;
-const demoPlan=training?.treino_json?.demonstrativo===true||training?.status==='rascunho';
-const hasActivePlan=subscriptionAccess?.status==='ativa';
-const canAccessTraining=!hasActivePlan||['treino','completo'].includes(subscriptionAccess?.plano_codigo);
-const canAccessDiet=!hasActivePlan||['dieta','completo'].includes(subscriptionAccess?.plano_codigo);
-
-return <div className="cm-premium-app min-h-[100dvh] bg-[#090A0C] text-[#F2F3F4] flex justify-center">
-<style>{`@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap'); .cm-premium-app{font-family:'DM Sans',system-ui,sans-serif}.cm-premium-app h1,.cm-premium-app h2,.cm-premium-app h3,.cm-premium-app h4{font-family:'Manrope','DM Sans',system-ui,sans-serif}`}</style>
-<div className="w-full max-w-[560px] h-[100dvh] flex flex-col bg-[#111316] border-x border-[#30353A]">
-<header className="flex items-center px-5 py-3 gap-3 border-b border-[#30353A] bg-[#111316] min-h-[72px] shrink-0">
-<img src={LOGO} alt="Corpo Em Movimento" className="w-11 h-11 object-contain"/>
-<div className="flex-1 min-w-0"><h1 className="font-semibold tracking-tight text-[15px]">Corpo Em Movimento</h1><p className="text-[#A3A8AD] text-xs mt-0.5">{tab==='inicio'?'Seu resumo diário':tab==='chat'?'Seu acompanhamento inteligente':tab==='evolucao'?'Sua jornada, um dia de cada vez':tab==='treino'?'Sua proposta de musculação':tab==='dieta'?'Hábitos e alimentação':'Seu espaço'}</p></div>
-<button className={`w-10 h-10 grid place-items-center rounded-full border transition-colors ${tab==='perfil'?'text-[#D8B46B] border-[#4B545B] bg-[#212529]':'border-[#434A50] text-[#A3A8AD] hover:bg-[#212529]'}`} aria-label="Abrir perfil" onClick={()=>setTab(tab==='perfil'?(adminStatus==='beta'?'inicio':'chat'):'perfil')}><UserRound size={20}/></button>
-</header>
-{boot ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : bootError ? <div className="flex-1 p-8 text-center"><p className="text-amber-200">{bootError}</p><button className="mt-4 underline" onClick={()=>window.location.reload()}>Tentar novamente</button></div> : passwordRecovery ? <AuthScreen recoveryMode onFinishRecovery={()=>setPasswordRecovery(false)}/> : !session ? <AuthScreen/> : (roleUser!==userId||adminStatus==='loading') ? <div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div> : adminStatus==='error' ? <div className="flex-1 p-6 text-red-200">Não foi possível verificar as permissões de acesso. Atualize a página ou contate o suporte.</div> : adminStatus==='beta' ? <CMBetaShell key={userId} tab={tab} setTab={setTab} email={session?.user?.email} onSignOut={()=>supabase.auth.signOut()}/> : adminStatus==='bloqueado' ? <main className="p-6 space-y-4"><p>Seu acesso beta está desativado.</p><button className="underline text-[#D8B46B]" onClick={()=>supabase.auth.signOut()}>Sair</button></main> : adminStatus==='admin' ? <AdminScreen userId={userId} onSignOut={()=>supabase.auth.signOut()}/> : onboardingLoading || !onboarding ? <div className="flex-1 grid place-items-center p-6 text-center">{onboardingError || 'Carregando seu perfil...'}{onboardingError&&<button className="block mt-3 underline text-[#D8B46B]" onClick={()=>supabase.auth.signOut()}>Sair da conta</button>}</div> : (!onboarding.onboarding_concluido || editingOnboarding) ? <OnboardingScreen userId={userId} initial={onboarding} onDone={data=>{const firstCompletion=!onboarding.onboarding_concluido;setOnboarding(data);setEditingOnboarding(false);setTrainingGenerationError('');setOnboardingThanks(firstCompletion);setTab(firstCompletion?'inicio':'perfil');}} onCancel={onboarding.onboarding_concluido?()=>setEditingOnboarding(false):null}/> : onboardingThanks ? <main className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex flex-col justify-center"><div className="max-w-sm mx-auto w-full text-center"><div className="w-24 h-24 rounded-full bg-[#212529] border border-[#4B545B] flex items-center justify-center mx-auto mb-6"><Check className="text-[#D8B46B]" size={48}/></div><h2 className="text-2xl font-semibold">Questionário concluído!</h2><p className="text-sm text-[#A3A8AD] mt-4 leading-relaxed">Obrigado por responder! Seu perfil foi salvo. Quando quiser, gere sua primeira proposta demonstrativa de musculação com IA.</p><button onClick={generateTraining} disabled={trainingGenerating} className="mt-8 w-full rounded-lg bg-[#D8B46B] text-[#0E1012] font-semibold px-4 py-4 disabled:opacity-50 flex justify-center items-center gap-2">{trainingGenerating?<><LoaderCircle size={18} className="animate-spin"/> Gerando proposta...</>:<><Dumbbell size={19}/> Gerar meu treino</>}</button><p className="text-xs text-[#A3A8AD] mt-4">Esta é uma simulação para testes. Não é prescrição liberada para execução.</p>{trainingGenerationError&&<p role="alert" className="mt-4 text-sm text-red-200">{trainingGenerationError}</p>}<button onClick={()=>{setOnboardingThanks(false);setTab('inicio');}} disabled={trainingGenerating} className="mt-6 text-sm text-[#D8B46B] underline disabled:opacity-40">Fazer isso depois</button></div></main> : <>
-{tab==='inicio'&&<HomeDashboard profile={profile} subscription={subscriptionAccess} training={training} diet={diet} onNavigate={setTab}/>}
-{tab==='chat'&&<main className="flex-1 flex flex-col min-h-0">
-<div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
-{messages.length===0&&<div className="pt-8"><div className="border-l-4 border-[#D8B46B] pl-4"><p className="text-[10px] font-bold text-[#D8B46B]">Assistente</p><h2 className="text-2xl font-black tracking-tight mt-1">Como posso ajudar?</h2><p className="text-[#A3A8AD] text-sm leading-relaxed mt-2 max-w-xs">Tire dúvidas sobre treino, alimentação e hábitos.</p></div><p className="text-xs text-[#858B91] mt-3">Você está conversando com uma IA, não com o treinador humano.</p><div className="mt-8 flex flex-wrap gap-2 justify-center">{suggestions.map(s=><button key={s} onClick={()=>send(s)} className="text-sm px-3 py-2 border border-[#434A50] text-[#E8D19D] rounded-full bg-[#1B1E22]">{s}</button>)}</div></div>}
-{messages.map(m=><div key={m.id} className={`flex ${m.role==='user'?'justify-end':'justify-start'}`}><p className={`whitespace-pre-wrap break-words max-w-[87%] p-3.5 text-sm leading-relaxed rounded-lg ${m.role==='user'?'bg-[#D8B46B] text-[#0E1012] rounded-br-sm':'bg-[#1B1E22] text-[#F2F3F4] border border-[#30353A] rounded-bl-sm'}`}>{m.content}</p></div>)}
-{sending&&<p className="text-[#A3A8AD] text-sm animate-pulse">Respondendo...</p>}
-<div ref={bottom}/>
-</div>
-{chatError&&<p role="alert" className="mx-4 mb-2 p-3 rounded-lg bg-red-950/40 text-red-200 text-xs">{chatError}</p>}
-<form onSubmit={e=>{e.preventDefault();send();}} className="shrink-0 px-4 py-3 border-t border-[#30353A] bg-[#111316]"><div className="flex items-end bg-[#212529] border border-[#434A50] rounded-lg p-2 gap-2"><textarea aria-label="Sua mensagem" rows={1} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}} placeholder="Escreva sua mensagem..." maxLength={3000} className="flex-1 min-w-0 bg-transparent py-2 px-2 outline-none resize-none text-sm max-h-28 placeholder:text-[#A3A8AD]"/><button disabled={!draft.trim()||sending} className="bg-[#D8B46B] text-[#0E1012] rounded-full w-10 h-10 flex items-center justify-center disabled:opacity-40" aria-label="Enviar"><Send size={18}/></button></div><p className="text-[10px] text-[#858B91] text-center mt-2">A IA não substitui orientações médicas ou acompanhamento profissional.</p></form>
-</main>}
-{tab==='treino'&&!canAccessTraining&&<main className="flex-1 p-6"><div className="rounded-lg border border-[#4B545B] bg-[#212529] p-5"><h2 className="text-xl font-semibold">Treino não incluído no plano</h2><p className="text-sm text-[#A3A8AD] mt-2">Escolha o plano Treino ou Treino + Dieta para acessar esta área.</p><button onClick={()=>setTab('planos')} className="mt-4 rounded-lg bg-[#D8B46B] text-[#14171A] px-4 py-2 font-semibold">Ver planos</button></div></main>}
-{tab==='treino'&&canAccessTraining&&<main className="flex-1 overflow-y-auto px-5 py-6 space-y-4">
-<div className="flex justify-between items-center gap-3"><div><p className="text-[11px] font-bold text-[#D8B46B]">Área de treino</p><h2 className="text-3xl font-black tracking-tight mt-1">Meu treino</h2></div><button onClick={loadTraining} disabled={trainingLoading} aria-label="Atualizar treino" className="border border-[#434A50] rounded-lg p-2.5 text-[#F2F3F4] disabled:opacity-40"><RefreshCw size={18}/></button></div>
-{trainingLoading&&<p className="text-sm text-[#A3A8AD]">Carregando treino...</p>}
-{trainingError&&<p role="alert" className="text-red-200 text-sm rounded-lg border border-red-800 p-3">{trainingError}</p>}
-{trainingGenerationError&&<p role="alert" className="text-red-200 text-sm rounded-lg border border-red-800 p-3">{trainingGenerationError}</p>}
-{!trainingLoading&&<button disabled={trainingGenerating} onClick={generateTraining} className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#D8B46B] text-[#0E1012] font-semibold p-3 disabled:opacity-50">{trainingGenerating?<><LoaderCircle size={18} className="animate-spin"/> Gerando proposta...</>:<><Dumbbell size={18}/> {training ? 'Gerar outro treino' : 'Gerar meu treino'}</>}</button>}
-{!trainingLoading&&!trainingError&&!training&&<section className="rounded-lg border border-[#30353A] bg-[#1B1E22] p-5"><p className="font-semibold">Nenhum treino disponível</p><p className="text-sm text-[#A3A8AD] mt-2">Ainda não há plano publicado ou demonstrativo disponível na sua conta.</p></section>}
-{training&&!trainingLoading&&<>
-<div className="border-l-4 border-[#D8B46B] bg-[#1B1E22] px-4 py-3"><p className="text-[10px] font-bold text-[#D8B46B]">{training.treino_json?.demonstrativo?'Treino demonstrativo':'Plano de treino'}</p><h3 className="text-xl font-bold mt-1">{training.treino_json?.titulo||'Treino de musculação'}</h3>{training.treino_json?.justificativa&&<p className="text-sm text-[#A3A8AD] mt-2">{training.treino_json.justificativa}</p>}{training.treino_json?.demonstrativo&&<p className="mt-2 text-xs text-[#F1D8A2]">Simulação para testes. Não executar sem validação profissional.</p>}</div>
-{training.treino_json?.requer_avaliacao&&<p className="rounded-lg bg-[#43301B] p-3 text-sm text-[#FFE0A7]">A proposta requer avaliação profissional antes de qualquer orientação individualizada.</p>}
-{activeTrainingDay&&<section key={`${training.id}-${trainingDayIndex}`} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4 sm:p-5 space-y-4" style={{touchAction:'pan-y'}} onTouchStart={e=>{trainingTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const start=trainingTouchStart.current;trainingTouchStart.current=null;if(start==null)return;const delta=e.changedTouches[0].clientX-start;if(Math.abs(delta)<48)return;setTrainingDayIndex(index=>Math.max(0,Math.min(plannedDays.length-1,index+(delta<0?1:-1))));}}>
-  <div className="flex items-center justify-between gap-3">
-    <button type="button" aria-label="Dia de treino anterior" disabled={trainingDayIndex===0} onClick={()=>setTrainingDayIndex(i=>Math.max(0,i-1))} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#434A50] text-[#D8B46B] disabled:opacity-30"><ChevronLeft size={21}/></button>
-    <div className="min-w-0 flex-1 text-center"><p className="text-[10px] text-[#A3A8AD]">Dia {String(trainingDayIndex+1).padStart(2,'0')} de {String(plannedDays.length).padStart(2,'0')}</p><h3 className="mt-1 text-lg font-semibold text-[#D8B46B]">{activeTrainingDay.dia||`Treino ${trainingDayIndex+1}`}</h3><p className="text-sm text-[#A3A8AD]">{activeTrainingDay.foco||'Seu treino do dia'}</p></div>
-    <button type="button" aria-label="Próximo dia de treino" disabled={trainingDayIndex>=plannedDays.length-1} onClick={()=>setTrainingDayIndex(i=>Math.min(plannedDays.length-1,i+1))} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#434A50] text-[#D8B46B] disabled:opacity-30"><ChevronRight size={21}/></button>
-  </div>
-  <div className="flex justify-center gap-1.5" aria-label="Selecionar dia do treino">{plannedDays.map((day,index)=><button key={`${day.dia||index}-${index}`} type="button" aria-label={`Ir para ${day.dia||`dia ${index+1}`}`} aria-current={index===trainingDayIndex?'step':undefined} onClick={()=>setTrainingDayIndex(index)} className={`h-1.5 rounded-full transition-all ${index===trainingDayIndex?'w-7 bg-[#D8B46B]':'w-1.5 bg-[#434A50]'}`}/>)}</div>
-  <p className="text-center text-[10px] text-[#858B91]">Deslize para o lado para trocar o dia</p>
-  <label className="flex items-center gap-3 rounded-lg bg-[#14171A] p-3.5"><input type="checkbox" className="accent-[#D8B46B] h-5 w-5" checked={checkins.some(x=>x.plano_id===training.id&&x.semana_inicio===weekMonday()&&x.dia_semana===weekdayIndex(activeTrainingDay.dia))} disabled={checkinBusy} onChange={()=>toggleCheckin(activeTrainingDay)}/><span className="text-sm">{demoPlan?'Marcar simulação concluída':'Treino realizado'}</span></label>
-  <div className="space-y-2"><div className="flex items-center justify-between border-b border-[#30353A] pb-2"><h4 className="text-[11px] font-extrabold ">Exercícios</h4><span className="text-xs text-[#A3A8AD]">{(activeTrainingDay.exercicios||[]).length} itens</span></div>{(activeTrainingDay.exercicios||[]).map((ex,i)=>{const info=trainingExercises[ex.exercicio_id];return <article key={ex.exercicio_id+'-'+i} className="rounded-lg border border-[#30353A] bg-[#14171A] p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm">{info?.nome||'Exercício da biblioteca indisponível'}</p>{info&&<p className="text-xs text-[#A3A8AD] mt-1">{[info.grupo_muscular,info.equipamento].filter(Boolean).join(' · ')}</p>}</div><span className="shrink-0 rounded-md bg-[#2B281F] px-2.5 py-1 text-[11px] font-bold text-[#D8B46B]">{ex.series} × {ex.repeticoes}</span></div>{info?.instrucoes&&<p className="text-xs leading-relaxed text-[#A3A8AD] mt-3">{info.instrucoes}</p>}{info?.observacoes_seguranca&&<p className="text-xs text-[#EBD6A7] mt-2">Atenção: {info.observacoes_seguranca}</p>}{ex.observacao&&<p className="text-xs text-[#A3A8AD] mt-2">{ex.observacao}</p>}</article>})}</div>
-</section>}
-{!training.treino_json?.dias?.length&&<p className="text-sm text-[#A3A8AD]">Nenhum exercício foi gerado para esta proposta.</p>}
-<section className="rounded-lg border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><div className="flex items-center justify-between"><div><h3 className="font-semibold">Controle semanal</h3><p className="text-xs text-[#A3A8AD]">{weekCount} de {plannedDays.length} dias marcados{demoPlan?' (simulação)':''}</p></div><CalendarDays size={22} className="text-[#D8B46B]"/></div><button onClick={()=>setResetConfirm(true)} disabled={checkinBusy||weekCount===0} className="rounded-lg border border-[#434A50] text-[#D8B46B] text-sm px-4 py-2 flex items-center gap-2 disabled:opacity-40"><RotateCcw size={16}/> Zerar semana</button>{resetConfirm&&<div className="p-3 rounded-lg bg-[#212529] text-sm"><p>Remover as marcações desta semana? As semanas anteriores serão preservadas.</p><div className="flex gap-3 mt-3"><button onClick={()=>setResetConfirm(false)} className="underline">Cancelar</button><button onClick={resetWeek} disabled={checkinBusy} className="bg-[#D8B46B] text-[#14171A] rounded-lg px-3 py-2">Confirmar</button></div></div>}{checkinError&&<p role="alert" className="text-red-200 text-xs">{checkinError}</p>}</section>
-</>}
-</main>}
-{tab==='dieta'&&!canAccessDiet&&<main className="flex-1 p-6"><div className="rounded-lg border border-[#4B545B] bg-[#212529] p-5"><h2 className="text-xl font-semibold">Dieta não incluída no plano</h2><p className="text-sm text-[#A3A8AD] mt-2">Escolha o plano Dieta ou Treino + Dieta para acessar esta área.</p><button onClick={()=>setTab('planos')} className="mt-4 rounded-lg bg-[#D8B46B] text-[#14171A] px-4 py-2 font-semibold">Ver planos</button></div></main>}
-{tab==='dieta'&&canAccessDiet&&<main className="flex-1 overflow-y-auto px-5 py-6 space-y-4">
-<div><p className="text-[11px] font-bold text-[#D8B46B]">Área de nutrição</p><h2 className="text-3xl font-black tracking-tight mt-1">Plano alimentar</h2><p className="text-sm text-[#A3A8AD] mt-2">Refeições, hábitos e acompanhamento diário.</p></div>
-<DietCheckin userId={userId}/>
-<div className="rounded-lg border border-[#4B545B] bg-[#212529] p-4 text-sm text-[#F1D8A2]">Conteúdo educativo em fase de demonstração. Não é dieta prescrita nem substitui nutricionista. Restrições e alergias exigem atenção especial.</div>
-<button onClick={generateDiet} disabled={dietGenerating||dietLoading} className="w-full rounded-lg bg-[#D8B46B] text-[#0E1012] font-bold p-3.5 flex items-center justify-center gap-2 disabled:opacity-50">{dietGenerating?<><LoaderCircle className="animate-spin" size={17}/> Preparando sugestões...</>:<><Utensils size={17}/> {diet?'Atualizar sugestões':'Montar sugestões'}</>}</button>
-{dietLoading&&<p className="text-sm text-[#A3A8AD]">Carregando sugestões...</p>}
-{dietError&&<p role="alert" className="text-red-200 text-sm">{dietError}</p>}
-{diet&&<><div className="rounded-lg bg-[#1B1E22] p-4 border border-[#30353A]"><h3 className="font-semibold">{diet.plano_json?.titulo||'Organização alimentar'}</h3><p className="text-xs text-[#A3A8AD] mt-2">Gerado em {new Date(diet.created_at).toLocaleDateString('pt-BR')} · {diet.status}</p><p className="text-sm text-[#A3A8AD] mt-3">{diet.plano_json?.introducao||''}</p></div>{(diet.plano_json?.refeicoes||[]).map((r,i)=><section key={i} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><h3 className="text-[#D8B46B] font-semibold">{r.nome}</h3><p className="text-sm mt-2">{r.sugestao}</p></section>)}{Array.isArray(diet.plano_json?.dicas)&&<section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><h3 className="font-semibold mb-2">Hábitos úteis</h3>{diet.plano_json.dicas.map((x,i)=><p key={i} className="text-sm mt-2 text-[#A3A8AD]">• {x}</p>)}</section>}</>}
-</main>}
-{tab==='planos'&&<SubscriptionScreen userId={userId}/>}
-{tab==='evolucao'&&<main className="flex-1 overflow-y-auto px-5 py-7 space-y-5">
-<h2 className="text-2xl font-semibold">Minha evolução</h2><p className="text-sm text-[#A3A8AD]">Dados calculados automaticamente a partir dos registros.</p>
-<div className="grid grid-cols-2 gap-3"><section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><p className="text-xs text-[#A3A8AD]">Esta semana</p><p className="text-3xl text-[#D8B46B] font-semibold mt-2">{weekCount}/{plannedDays.length}</p><p className="text-xs mt-2">dias marcados</p></section><section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><p className="text-xs text-[#A3A8AD]">Histórico do plano</p><p className="text-3xl text-[#D8B46B] font-semibold mt-2">{totalChecks}</p><p className="text-xs mt-2">marcações totais</p></section></div>
-{demoPlan&&<p className="text-xs text-[#D8B46B]">Você está usando um treino demonstrativo: as marcações são simulações, não comprovações de exercício realizado.</p>}
-<section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><h3 className="font-semibold">Adesão da semana</h3><div className="mt-3 w-full rounded-full bg-[#14171A] h-3 overflow-hidden"><div className="h-full bg-[#D8B46B] rounded-full" style={{width:`${plannedDays.length?Math.min(100,weekCount/plannedDays.length*100):0}%`}}/></div><p className="text-xs text-[#A3A8AD] mt-2">{plannedDays.length?Math.round(weekCount/plannedDays.length*100):0}% das sessões listadas no plano</p></section>
-<section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><h3 className="font-semibold">Hábitos de hoje <span className="text-[#D8B46B]">{doneToday}/{DAILY.length}</span></h3><div className="mt-4 space-y-3">{DAILY.map(h=>{const done=logs.some(l=>l.day===today&&l.habit===h.key);return <button key={h.key} onClick={()=>toggleHabit(h.key)} className={`w-full text-left flex gap-3 items-center rounded-lg border p-3 ${done?'border-[#4B545B] bg-[#292E33]':'border-[#30353A] bg-[#14171A]'}`}><span>{done?'✓':'+'}</span><span className="text-sm">{h.label}</span></button>})}</div></section>
-<section className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-4"><h3 className="font-semibold">Últimos sete dias</h3><p className="text-sm text-[#A3A8AD] mt-2">{attended}/7 dias com hábitos registrados</p></section>{logError&&<p role="alert" className="text-sm text-red-200">{logError}</p>}
-</main>}
-{tab==='perfil'&&<ProfileScreen profile={profile} photoUrl={photoUrl} onboarding={onboarding} session={session} userId={userId} onSaved={setProfile} onEditOnboarding={()=>setEditingOnboarding(true)} onBack={()=>setTab('chat')} onSignOut={async()=>{const {error}=await supabase.auth.signOut();if(error)setBootError(error.message);}}/>}
-<nav className="shrink-0 border-t border-[#30353A] flex bg-[#111316] px-1 pt-1 pb-[env(safe-area-inset-bottom)]" aria-label="Menu principal">{[{id:'inicio',label:'Início',Icon:HomeIcon},{id:'chat',label:'Chat',Icon:MessageCircle},{id:'treino',label:'Treino',Icon:Dumbbell},{id:'dieta',label:'Dieta',Icon:Utensils},{id:'evolucao',label:'Evolução',Icon:TrendingUp},{id:'planos',label:'Planos',Icon:CreditCard}].map(({id,label,Icon})=><button key={id} onClick={()=>setTab(id)} aria-current={tab===id?'page':undefined} className={`min-w-0 flex-1 flex flex-col justify-center items-center min-h-[60px] gap-1 border-t-2 text-[10px] transition-colors ${tab===id?'border-[#D8B46B] text-[#D8B46B]':'border-transparent text-[#858B91] hover:text-[#F2F3F4]'}`}><Icon size={19} strokeWidth={tab===id?2.3:1.8}/><span className="truncate max-w-full">{label}</span></button>)}</nav>
-</>}
-</div>
-
-  </div>;
+export default function App(){
+ const [session,setSession]=useState(null),[boot,setBoot]=useState(true),[bootError,setBootError]=useState(''),[passwordRecovery,setPasswordRecovery]=useState(false),[role,setRole]=useState(null),[tab,setTab]=useState('inicio');
+ const userId=session?.user?.id;
+ useEffect(()=>{let alive=true;const {data:{subscription}}=supabase.auth.onAuthStateChange((event,next)=>{if(!alive)return;setSession(next);if(event==='PASSWORD_RECOVERY')setPasswordRecovery(true);if(event==='SIGNED_OUT'){setRole(null);setTab('inicio');setPasswordRecovery(false);}});(async()=>{try{const {data,error}=await supabase.auth.getSession();if(error)throw error;if(alive)setSession(data.session);}catch(e){if(alive)setBootError('Não foi possível verificar sua sessão.');}finally{if(alive)setBoot(false);}})();return()=>{alive=false;subscription.unsubscribe();};},[]);
+ useEffect(()=>{if(!userId){setRole(null);return;}let active=true;setRole(null);setTab('inicio');(async()=>{try{const {data:admin,error:ae}=await supabase.rpc('cm_is_admin');if(ae)throw ae;let kind='admin';if(admin!==true){const {data:access,error:be}=await supabase.rpc('cm_beta_status');if(be||!['normal','beta','bloqueado'].includes(access))throw new Error('Acesso indisponível');kind=access==='beta'?'aluno':'bloqueado';}if(active)setRole({id:userId,kind});}catch(e){if(active)setRole({id:userId,kind:'erro'});}})();return()=>{active=false;};},[userId]);
+ const signOut=async()=>{const {error}=await supabase.auth.signOut();if(error)setBootError('Não foi possível sair da conta.');};
+ return <div className="cm-premium-app min-h-[100dvh] bg-[#090A0C] text-[#F2F3F4] flex justify-center" lang="pt-BR" translate="no">
+ <style>{`@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap'); .cm-premium-app{font-family:'DM Sans',system-ui,sans-serif}.cm-premium-app h1,.cm-premium-app h2,.cm-premium-app h3,.cm-premium-app h4{font-family:'Manrope','DM Sans',system-ui,sans-serif}`}</style>
+ <div className="w-full max-w-[560px] h-[100dvh] flex flex-col bg-[#111316] border-x border-[#30353A]"><header className="flex items-center px-5 py-3 gap-3 border-b border-[#30353A] bg-[#111316] min-h-[72px] shrink-0"><img src={LOGO} alt="Corpo em Movimento" className="w-11 h-11 object-contain"/><div className="flex-1 min-w-0"><h1 className="font-semibold tracking-tight text-[15px]">Corpo Em Movimento</h1><p className="text-[#A3A8AD] text-xs mt-0.5">{role?.kind==='admin'?'Administração':({inicio:'Seu resumo diário',chat:'Atendimento',treino:'Seu treino',dieta:'Sua alimentação',evolucao:'Sua evolução',planos:'Planos e assinatura',perfil:'Seu perfil',questionario:'Sua anamnese'}[tab]||'Seu espaço')}</p></div>{role?.id===userId&&role?.kind==='aluno'&&<button type="button" className="w-10 h-10 grid place-items-center rounded-full border border-[#434A50] text-[#D8B46B]" aria-label="Abrir perfil" onClick={()=>setTab(tab==='perfil'?'inicio':'perfil')}><UserRound size={20}/></button>}</header>
+ {boot?<div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div>:bootError?<main className="p-6"><p role="alert">{bootError}</p><button className="underline mt-4" onClick={()=>window.location.reload()}>Tentar novamente</button></main>:passwordRecovery?<AuthScreen recoveryMode onFinishRecovery={()=>setPasswordRecovery(false)}/>:!session?<AuthScreen/>:role?.id!==userId?<div className="flex-1 grid place-items-center"><LoaderCircle className="animate-spin text-[#D8B46B]"/></div>:role.kind==='admin'?<AdminScreen key={userId} userId={userId} onSignOut={signOut}/>:role.kind==='aluno'?<CMBetaShell key={userId} tab={tab} setTab={setTab} email={session.user.email} onSignOut={signOut}/>:<main className="p-6 space-y-4"><p>{role.kind==='erro'?'Não foi possível verificar seu acesso. Atualize a página.':'Seu acesso ainda não foi autorizado. Entre em contato com a equipe.'}</p><button type="button" className="underline text-[#D8B46B]" onClick={signOut}>Sair</button></main>}
+ </div></div>;
 }
 
 function AuthScreen({recoveryMode=false,onFinishRecovery=()=>{}}){
@@ -947,7 +575,7 @@ className="w-full text-left flex items-center justify-between gap-2 text-sm font
 }
 
 function AdminScreen({userId,onSignOut}){
-const [section,setSection]=useState('resumo');
+const [section,setSection]=useState('atendimento');
 const [loading,setLoading]=useState(true);
 const [error,setError]=useState('');
 const [records,setRecords]=useState({profiles:[],onboarding:[],treinos:[],dietas:[],checkins:[]});
@@ -974,6 +602,10 @@ if(error)throw new Error(name+': '+error.message);
 return data||[];
 }));
 const next=Object.fromEntries(tables.map(([name],i)=>[name==='onboarding_respostas'?'onboarding':name==='planos_treino'?'treinos':name==='cm_planos_alimentares'?'dietas':name==='cm_treino_checkins'?'checkins':name,results[i]]));
+next.treinos=next.treinos.filter(t=>t.treino_json?.demonstrativo!==true&&t.treino_json?.teste_interno!==true);
+const visiblePlanIds=new Set(next.treinos.filter(t=>t.status==='publicado'&&t.metodologia_aprovada===true&&t.revisao_status==='aprovado').map(t=>t.id));
+next.checkins=next.checkins.filter(c=>visiblePlanIds.has(c.plano_id));
+next.dietas=next.dietas.filter(d=>d.plano_json?.demonstrativo!==true&&d.plano_json?.teste_interno!==true);
 setRecords(next);
 // Busca apenas os nomes dos exercícios presentes nos planos carregados.
 const exerciseIds=[...new Set(results[2].flatMap(plan =>
@@ -1014,7 +646,7 @@ const selectedWorkouts=treinos.filter(x=>x.user_id===selected);
 const selectedDiets=dietas.filter(x=>x.user_id===selected);
 const selectedCheckins=checkins.filter(x=>x.user_id===selected&&x.concluido);
 const card='rounded-lg border border-[#30353A] bg-[#1B1E22] p-4';
-const tabs=[['resumo','Resumo',BarChart3],['alunos','Alunos',Users],['treinos','Treinos',Dumbbell],['revisao','Revisão',ShieldCheck],['dietas','Dietas',Utensils],['evolucao','Evolução',TrendingUp],['rankings','Rankings',Trophy],['anamnese_preview','Questionário V2',ShieldCheck]];
+const tabs=[['resumo','Resumo',BarChart3],['alunos','Alunos',Users],['treinos','Treinos',Dumbbell],['revisao','Revisão',ShieldCheck],['dietas','Dietas',Utensils],['evolucao','Evolução',TrendingUp],['rankings','Rankings',Trophy],['atendimento','Atendimento',MessageCircle]];
 return <main className="flex-1 min-h-0 flex flex-col">
 <div className="px-5 pt-5 pb-3 border-b border-[#30353A] shrink-0">
 <div className="flex items-center justify-between gap-3"><div><div className="flex items-center gap-2 text-[#D8B46B] text-xs r"><ShieldCheck size={15}/> Área restrita</div><h2 className="text-xl font-semibold mt-1">Painel Administrativo</h2></div><div className="flex gap-2"><button aria-label="Atualizar indicadores" onClick={refresh} disabled={loading} className="border border-[#434A50] rounded-lg p-2"><RefreshCw size={19} className={loading?'animate-spin':''}/></button><button aria-label="Sair da conta" onClick={onSignOut} className="border border-[#434A50] rounded-lg p-2"><LogOut size={19}/></button></div></div>
@@ -1025,7 +657,7 @@ return <main className="flex-1 min-h-0 flex flex-col">
 {error&&<div role="alert" className="p-3 bg-red-950/50 text-red-100 text-sm rounded-lg">{error}</div>}
 {loading&&<p className="text-sm text-[#A3A8AD]">Carregando dados do painel...</p>}
 {!loading&&<>
-{section==='anamnese_preview'&&<CMQuestionarioPreview supabase={supabase} userId={userId}/>}
+{section==='atendimento'&&<CMEquipeAtendimento/>}
 {section==='resumo'&&<>
 <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold text-lg">Visão geral</h3><p className="text-xs text-[#A3A8AD] mt-1">Informações dos registros acessíveis ao administrador.</p></div><span className="text-[10px] text-[#D8B46B] border border-[#434A50] rounded-full px-2 py-1 shrink-0">Atualização manual</span></div>
 {(()=>{
@@ -1033,7 +665,7 @@ const studentIds=new Set(students.map(p=>p.id));
 const studentOnboarding=onboarding.filter(x=>studentIds.has(x.user_id)&&x.onboarding_concluido===true);
 const answeredStudents=new Set(studentOnboarding.map(x=>x.user_id)).size;
 const published=treinos.filter(t=>t.status==='publicado'&&t.treino_json?.demonstrativo!==true);
-const demo=treinos.filter(t=>t.treino_json?.demonstrativo===true||t.status==='rascunho');
+const drafts=treinos.filter(t=>t.status==='rascunho');
 const realDiet=dietas.filter(d=>d.status==='aprovado');
 const pendingDiet=dietas.filter(d=>d.status!=='aprovado');
 const evo=cmEvolutionStats(checkins,treinos);
@@ -1047,11 +679,10 @@ const metrics=[
 [students.length,'Alunos cadastrados',Users],
 [answeredStudents,'Questionários concluídos',Check],
 [published.length,'Treinos publicados',Dumbbell],
-[demo.length,'Treinos demonstrativos/rascunhos',Activity],
+[drafts.length,'Treinos em rascunho',Activity],
 [realDiet.length,'Dietas com status aprovado',Utensils],
 [pendingDiet.length,'Dietas em rascunho/outros',BarChart3],
-[evo.weekReal,'Treinos marcados nesta semana',TrendingUp],
-[evo.weekDemo,'Simulações marcadas nesta semana',CalendarDays]
+[evo.weekReal,'Treinos marcados nesta semana',TrendingUp]
 ];
 return <>
 <div className="grid grid-cols-2 gap-3">{metrics.map(([value,label,Icon])=><div className={card} key={label}><Icon size={18} className="text-[#D8B46B]"/><p className="text-3xl font-semibold text-[#F2F3F4] mt-2">{value}</p><p className="text-xs text-[#A3A8AD] mt-1 leading-snug">{label}</p></div>)}</div>
@@ -1242,16 +873,16 @@ const cmPreviewVisible=(f,a)=>!f.visivel_se || a[f.visivel_se.campo]===f.visivel
 
 function CampoPreview({field:f,value,onChange,id}){
  const name=`${id}-${f.codigo}`;
- const title=<label htmlFor={name} className="block text-sm font-medium text-[#F2F3F4]">{f.rotulo}{f.unidade?` (${f.unidade})`:''}{f.obrigatorio?' *':''}</label>;
+ const title=<label htmlFor={name} className="block text-sm font-medium text-[#F2F3F4]">{f.codigo==='autorizacao_dados_saude'?'Confirmo que não estou informando dados reais de saúde':f.rotulo}{f.unidade?` (${f.unidade})`:''}{f.obrigatorio?' *':''}</label>;
  if(f.tipo==='lista_objetos'){
   const list=Array.isArray(value)?value:[];
-  return <div className="space-y-2"><p className="text-sm font-medium">{f.rotulo}</p>{list.map((item,i)=><div key={i} className="rounded-lg border border-[#30353A] p-3 space-y-2">{(f.campos||[]).map(sub=><CampoPreview key={sub.codigo} field={sub} id={`${name}-${i}`} value={item[sub.codigo]} onChange={v=>onChange(list.map((r,j)=>j===i?{...r,[sub.codigo]:v}:r))}/>)}<button type="button" className={cmPreviewBtn} onClick={()=>onChange(list.filter((_,j)=>j!==i))}>Remover</button></div>)}<button type="button" className={cmPreviewBtn} disabled={list.length>=5} onClick={()=>onChange([...list,{}])}>+ Adicionar exemplo</button></div>;
+  return <div className="space-y-2"><p className="text-sm font-medium">{f.rotulo}</p>{list.map((item,i)=><div key={i} className="rounded-lg border border-[#30353A] p-3 space-y-2">{(f.campos||[]).map(sub=><CampoPreview key={sub.codigo} field={sub} id={`${name}-${i}`} value={item[sub.codigo]} onChange={v=>onChange(list.map((r,j)=>j===i?{...r,[sub.codigo]:v}:r))}/>)}<button type="button" className={cmPreviewBtn} onClick={()=>onChange(list.filter((_,j)=>j!==i))}>Remover</button></div>)}<button type="button" className={cmPreviewBtn} disabled={list.length>=5} onClick={()=>onChange([...list,{}])}>+ Adicionar item</button></div>;
  }
  if(f.tipo==='multipla'){
   const list=Array.isArray(value)?value:[];
   return <fieldset className="space-y-2"><legend className="text-sm font-medium">{f.rotulo}</legend>{(f.opcoes||[]).map(o=><label key={o} className="flex items-center gap-2 text-sm border border-[#30353A] p-2 rounded-lg"><input type="checkbox" checked={list.includes(o)} onChange={e=>onChange(e.target.checked?[...list,o]:list.filter(x=>x!==o))}/>{cmPreviewLabel(o)}</label>)}</fieldset>;
  }
- return <div className="space-y-1">{title}{f.tipo==='selecao'?<select id={name} className={cmPreviewBox} value={value??''} onChange={e=>onChange(e.target.value)}><option value="">Selecione</option>{(f.opcoes||[]).map(o=><option key={o} value={o}>{cmPreviewLabel(o)}</option>)}</select>:f.tipo==='numero'?<input id={name} className={cmPreviewBox} type="number" value={value??''} min={f.minimo??f.minimo_exclusivo} max={f.maximo} step={f.inteiro?1:'any'} onChange={e=>onChange(e.target.value)}/>:f.tipo==='texto'?<textarea id={name} className={cmPreviewBox} rows={2} maxLength={500} placeholder="Somente exemplo fictício" value={value??''} onChange={e=>onChange(e.target.value)}/>:<p className="text-amber-200 text-xs">Tipo ainda não suportado: {f.tipo}</p>}{f.exige_texto_privacidade_aprovado&&<p className="text-xs text-amber-200">Texto de privacidade pendente. Esta opção é apenas uma demonstração, não é consentimento real.</p>}</div>;
+ return <div className="space-y-1">{title}{f.tipo==='selecao'?<select id={name} className={cmPreviewBox} value={value??''} onChange={e=>onChange(e.target.value)}><option value="">Selecione</option>{(f.opcoes||[]).map(o=><option key={o} value={o}>{cmPreviewLabel(o)}</option>)}</select>:f.tipo==='numero'?<input id={name} className={cmPreviewBox} type="number" value={value??''} min={f.minimo??f.minimo_exclusivo} max={f.maximo} step={f.inteiro?1:'any'} onChange={e=>onChange(e.target.value)}/>:f.tipo==='texto'?<textarea id={name} className={cmPreviewBox} rows={2} maxLength={500} placeholder="Preencher" value={value??''} onChange={e=>onChange(e.target.value)}/>:<p className="text-amber-200 text-xs">Tipo ainda não suportado: {f.tipo}</p>}{f.exige_texto_privacidade_aprovado&&<p className="text-xs text-amber-200">Política de privacidade pendente de aprovação. Esta opção não constitui consentimento real.</p>}</div>;
 }
 
 function cmValidateValue(f,v){
@@ -1265,61 +896,13 @@ function cmValidateValue(f,v){
   case 'lista_objetos': if(!Array.isArray(v)||v.length>5||v.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(k=>!(f.campos||[]).some(s=>s.codigo===k))||(f.campos||[]).some(s=>cmValidateValue(s,item[s.codigo]))))return 'Confira os itens da lista.';break;
   default:return 'Tipo de campo não suportado.';
  }
- if(f.codigo==='autorizacao_dados_saude'&&v!=='sim')return 'A confirmação é necessária somente para este teste fictício.';
+ if(f.codigo==='autorizacao_dados_saude'&&v!=='sim')return 'Confirme que não está informando dados reais de saúde.';
  return null;
 }
 function cmValidateSteps(stages,answers){
  const errors={};for(const stage of stages)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[]){if(cmPreviewVisible(f,answers)){const e=cmValidateValue(f,answers[f.codigo]);if(e)errors[f.codigo]=e;}}return errors;
 }
 
-function CMQuestionarioPreview({supabase,userId}){
- const [config,setConfig]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[step,setStep]=useState(0),[answers,setAnswers]=useState({}),[done,setDone]=useState(false),[retry,setRetry]=useState(0);
- const [errors,setErrors]=useState({}),[fixtureMode,setFixtureMode]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[saved,setSaved]=useState(null);
- useEffect(()=>{let alive=true;setConfig(null);setLoading(true);setError('');setAnswers({});setStep(0);setDone(false);setErrors({});setFixtureMode(false);setNotice('');setSaved(null);
-  (async()=>{try{const {data,error}=await supabase.rpc('cm_questionario_preview');if(error)throw error;
-    if(data?.versao!=='0.1.0-rascunho'||data?.modo!=='previa_documental'||data.coleta_autorizada!==false||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||!Array.isArray(data.etapas)||data.etapas.length!==8)throw new Error('Configuração incompatível.');
-    if(alive)setConfig(data);
-   }catch(e){if(alive)setError(e?.code==='42501'?'Esta conta não foi autorizada para homologação.':'Não foi possível carregar a prévia. Confira a RPC no Supabase.');}finally{if(alive)setLoading(false);}})();
-  return ()=>{alive=false;};
- },[supabase,userId,retry]);
- const setField=(code,v)=>{setFixtureMode(false);setNotice('');setErrors({});setAnswers(old=>{const next={...old,[code]:v};for(const stage of config.etapas)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[])if(!cmPreviewVisible(f,next))delete next[f.codigo];return next;});};
- const restart=()=>{setAnswers({});setDone(false);setStep(0);setErrors({});setFixtureMode(false);setNotice('');};
- const rpc=async(action)=>{
-  if(busy)return;setBusy(true);setNotice('');
-  try{const {data,error}=await supabase.rpc('cm_anamnese_homologacao',{p_acao:action});if(error)throw error;
-   if(data?.versao!=='0.1.0-rascunho'||data?.modo!=='homologacao_ficticia'||data.acao!==action||data.validacao_tecnica!==true||data.consentimento_real!==false||data.coleta_real_autorizada!==false||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||typeof data.registro_salvo!=='boolean')throw new Error('Resposta incompatível.');
-   setSaved(data.registro_salvo?data.atualizado_em:null);
-   if(action==='limpar'){restart();setNotice('Registro fictício removido.');return;}
-   if(action==='consultar'&&!data.registro_salvo){setNotice('Nenhum registro fictício salvo nesta conta.');return;}
-   if(!data.respostas||typeof data.respostas!=='object'||Array.isArray(data.respostas)||Object.keys(cmValidateSteps(config.etapas,data.respostas)).length)throw new Error('Exemplo inválido.');
-   if(action==='salvar'&&!data.registro_salvo)throw new Error('Gravação não confirmada.');
-   setAnswers(data.respostas);setFixtureMode(true);setErrors({});
-   if(action==='salvar'){setDone(true);setNotice('Anamnese fictícia validada e salva no Supabase.');}
-   else {setDone(false);setStep(0);setNotice(action==='consultar'?'Registro fictício recuperado do Supabase.':'Exemplo fictício carregado. Percorra as oito etapas para salvar.');}
-  }catch(e){setNotice(e?.code==='42501'?'Conta não autorizada.':'Não foi possível concluir a operação. Confira a RPC 10B e tente novamente.');}finally{setBusy(false);}
- };
- const next=()=>{const stages=step===7?config.etapas:[config.etapas[step]], issues=cmValidateSteps(stages,answers);setErrors(issues);if(Object.keys(issues).length){const first=config.etapas.findIndex(s=>s.perguntas.some(q=>(q.configuracao.campos||[]).some(f=>issues[f.codigo])));if(first>=0)setStep(first);return;}if(step===7){setDone(true);setNotice('');}else setStep(s=>s+1);};
- if(loading)return <p className="text-sm text-[#A3A8AD]">Carregando questionário...</p>;
- if(error)return <section className="space-y-3"><p role="alert" className="text-sm text-amber-200">{error}</p><button type="button" className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button></section>;
- if(!config)return null;
- const current=config.etapas[step];
- return <section className="space-y-4">
-  <div className="border-l-4 border-[#D8B46B] pl-3"><p className="text-xs text-[#D8B46B] font-semibold">HOMOLOGAÇÃO · {config.versao} · 10B</p><h3 className="text-xl font-bold">Novo questionário CEM</h3><p className="text-xs text-[#A3A8AD] mt-2">Não informe dados reais. A digitação manual fica apenas na memória desta tela. Somente o exemplo fixo do servidor pode ser salvo. A confirmação não constitui consentimento real.</p></div>
-  <div className="flex flex-wrap gap-2"><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('exemplo')}>Carregar exemplo fictício</button><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('consultar')}>Consultar salvo</button><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('limpar')}>Excluir teste salvo</button></div>
-  <p className="text-xs text-[#A3A8AD]">{fixtureMode?'Modo exemplo fixo — edições desativam o salvamento.':'Modo prévia manual — sem envio das respostas.'}{saved?' Registro salvo confirmado.':''}</p>
-  {notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
-  {done?<div className="rounded-lg border border-[#434A50] p-4 space-y-3"><h4 className="font-semibold">Validação local concluída</h4><p className="text-sm text-[#A3A8AD]">{fixtureMode?'O exemplo fixo pode ser validado e armazenado pelo servidor.':'A prévia manual não será enviada. Carregue o exemplo fictício para testar a persistência.'}</p><div className="flex flex-wrap gap-2"><button type="button" onClick={restart} disabled={busy} className={cmPreviewBtn}>Reiniciar prévia</button><button type="button" disabled={busy||!fixtureMode} onClick={()=>rpc('salvar')} className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A] disabled:opacity-40">{busy?'Processando...':'Salvar exemplo fictício'}</button></div></div>:<>
-  <div className="flex justify-between items-center text-xs text-[#A3A8AD]"><span>Etapa {step+1} de {config.etapas.length}</span><button type="button" disabled={busy} className="text-[#D8B46B] underline" onClick={restart}>Limpar prévia</button></div>
-  <div className="h-2 rounded-full overflow-hidden bg-[#30353A]"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)/config.etapas.length*100}%`}}/></div>
-  <h4 className="text-lg font-semibold">{current.titulo_etapa}</h4>
-  <fieldset disabled={busy} className="space-y-4 min-w-0 border-0 p-0">{current.perguntas.map(q=><React.Fragment key={`${q.categoria}:${q.codigo}`}>{(q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-3"><CampoPreview field={f} id={`cem-${step}`} value={answers[f.codigo]} onChange={v=>setField(f.codigo,v)}/>{errors[f.codigo]&&<p role="alert" className="text-xs text-red-300 mt-2">{errors[f.codigo]}</p>}</div>)}</React.Fragment>)}</fieldset>
-  <p className="text-xs text-[#A3A8AD]">* Campo obrigatório na configuração documental. A validação técnica não significa aptidão clínica.</p>
-  <div className="flex justify-between gap-3"><button type="button" className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>{setErrors({});setStep(s=>s-1);}}>Voltar</button><button type="button" disabled={busy} className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A] disabled:opacity-40" onClick={next}>{step===7?'Validar prévia':'Próxima etapa'}</button></div>
-  </>}
- </section>;
-}
-
-// 10B beta: authentic account, editable TEST answers; never call plan generation.
 function cmBetaNormalize(fields,answers){
  const out={};
  for(const f of fields){
@@ -1339,7 +922,7 @@ function CMBetaAluno({onSignOut,onLoaded,onSavedChange}){
    const r=await supabase.rpc('cm_beta_anamnese',{p_acao:'consultar'});if(r.error)throw r.error;
    if(r.data?.modo!=='beta_teste_editavel'||r.data.geracao_autorizada!==false||r.data.publicacao_autorizada!==false)throw new Error('Resposta inválida.');
    if(active){setConfig(c.data);setAnswers(r.data.respostas||{});setSaved(r.data.registro_salvo===true);onLoaded?.(r.data.registro_salvo===true);}
-  }catch(e){if(active)setMessage('Não foi possível carregar o ambiente beta. Confira a autorização e tente novamente.');}finally{if(active)setBusy(false);}})();return()=>{active=false;};
+  }catch(e){if(active)setMessage('Não foi possível carregar o questionário. Confira seu acesso e tente novamente.');}finally{if(active)setBusy(false);}})();return()=>{active=false;};
  },[retry]);
  const fields=config?.etapas.flatMap(s=>s.perguntas.flatMap(q=>q.configuracao.campos||[]))||[];
  const change=(code,v)=>{setAnswers(old=>{const a={...old,[code]:v};for(const f of fields)if(!cmPreviewVisible(f,a))delete a[f.codigo];return a;});setErrors({});setReview(false);setMessage('');};
@@ -1349,10 +932,10 @@ function CMBetaAluno({onSignOut,onLoaded,onSavedChange}){
   const {data,error}=await supabase.rpc('cm_beta_anamnese',args);if(error)throw error;
   if(data?.modo!=='beta_teste_editavel'||data.acao!==action||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||data.coleta_real_autorizada!==false||data.registro_salvo!==(action==='salvar'))throw new Error('Resposta inesperada');
   setSaved(data.registro_salvo);setAnswers(data.respostas||{});setErrors({});setReview(action==='salvar');if(action==='limpar')setStep(0);
-  setMessage(action==='salvar'?'Respostas de teste salvas no Supabase. Atualize a página para conferir.':'Registro de teste excluído.');
+  setMessage(action==='salvar'?'Respostas salvas com sucesso.':'Registro excluído.');
   onSavedChange?.(data.registro_salvo===true,action);
  }catch(e){setMessage(e?.code==='22023'?'O servidor rejeitou os campos. Revise as respostas.':'Não foi possível concluir. Confira a conexão e a autorização.');}finally{setBusy(false);}};
- return <main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4"><div className="flex justify-between gap-2 items-center"><p className="text-xs font-bold text-[#D8B46B]">ALUNO BETA · 10B</p><button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair</button></div><h2 className="text-xl font-bold">Sua anamnese de teste</h2><p className="text-sm text-[#A3A8AD]">Conta real, ambiente restrito. Use somente respostas fictícias, sem informações de saúde reais ou identificadores de terceiros. Não serão gerados treinos ou dietas.</p>{message&&<p role="status" className="text-sm text-[#D8B46B]">{message}</p>}{!config?(busy?<p>Carregando...</p>:<button className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button>):<><div className="flex flex-wrap gap-2"><button className={cmPreviewBtn} disabled={busy} onClick={()=>setRetry(x=>x+1)}>Consultar salvo</button><button className={cmPreviewBtn} disabled={busy||!saved} onClick={()=>{if(window.confirm('Excluir as respostas de teste desta conta?'))act('limpar');}}>Excluir teste</button></div>{saved&&<p className="text-xs text-[#D8B46B]">Há um registro de teste salvo nesta conta.</p>}{review?<section className="border border-[#434A50] rounded-lg p-4 space-y-3"><h3 className="font-semibold">Questionário validado localmente</h3><p className="text-sm">Salve as respostas fictícias preenchidas. A validação técnica não equivale a consentimento real ou avaliação clínica.</p><button className="w-full bg-[#D8B46B] text-[#14171A] rounded-lg p-3 font-bold disabled:opacity-50" disabled={busy} onClick={()=>act('salvar')}>Salvar respostas de teste</button><button className={cmPreviewBtn} disabled={busy} onClick={()=>setReview(false)}>Editar respostas</button></section>:<><p className="text-sm text-[#A3A8AD]">Etapa {step+1} de 8</p><div className="h-2 rounded-full bg-[#30353A] overflow-hidden"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)*12.5}%`}}/></div><h3 className="font-semibold">{config.etapas[step].titulo_etapa}</h3><fieldset disabled={busy} className="space-y-3">{config.etapas[step].perguntas.flatMap(q=>q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="p-3 bg-[#1B1E22] border border-[#30353A] rounded-lg"><CampoPreview field={f} id="beta" value={answers[f.codigo]} onChange={v=>change(f.codigo,v)}/>{errors[f.codigo]&&<p role="alert" className="text-xs text-red-300 mt-2">{errors[f.codigo]}</p>}</div>)}</fieldset><div className="flex justify-between"><button className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>setStep(x=>x-1)}>Voltar</button><button className="bg-[#D8B46B] text-[#14171A] rounded-lg px-4 py-2 font-bold" disabled={busy} onClick={next}>{step===7?'Validar respostas':'Próxima etapa'}</button></div></>}</>}</main>;
+ return <main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4"><div className="flex justify-between gap-2 items-center"><p className="text-xs font-bold text-[#D8B46B]">QUESTIONÁRIO</p><button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair</button></div><h2 className="text-xl font-bold">Sua anamnese</h2><p className="text-sm text-[#A3A8AD]">O tratamento de dados reais de saúde ainda não está autorizado. Preencha sem informar dados reais de saúde ou de terceiros.</p>{message&&<p role="status" className="text-sm text-[#D8B46B]">{message}</p>}{!config?(busy?<p>Carregando...</p>:<button className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button>):<><div className="flex flex-wrap gap-2"><button className={cmPreviewBtn} disabled={busy} onClick={()=>setRetry(x=>x+1)}>Consultar salvo</button><button className={cmPreviewBtn} disabled={busy||!saved} onClick={()=>{if(window.confirm('Excluir as respostas desta conta?'))act('limpar');}}>Excluir respostas</button></div>{saved&&<p className="text-xs text-[#D8B46B]">Questionário salvo nesta conta.</p>}{review?<section className="border border-[#434A50] rounded-lg p-4 space-y-3"><h3 className="font-semibold">Confira suas respostas</h3><p className="text-sm">Salve o questionário preenchido. O salvamento não constitui avaliação clínica nem consentimento para uso de dados reais de saúde.</p><button className="w-full bg-[#D8B46B] text-[#14171A] rounded-lg p-3 font-bold disabled:opacity-50" disabled={busy} onClick={()=>act('salvar')}>Salvar respostas</button><button className={cmPreviewBtn} disabled={busy} onClick={()=>setReview(false)}>Editar respostas</button></section>:<><p className="text-sm text-[#A3A8AD]">Etapa {step+1} de 8</p><div className="h-2 rounded-full bg-[#30353A] overflow-hidden"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)*12.5}%`}}/></div><h3 className="font-semibold">{config.etapas[step].titulo_etapa}</h3><fieldset disabled={busy} className="space-y-3">{config.etapas[step].perguntas.flatMap(q=>q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="p-3 bg-[#1B1E22] border border-[#30353A] rounded-lg"><CampoPreview field={f} id="beta" value={answers[f.codigo]} onChange={v=>change(f.codigo,v)}/>{errors[f.codigo]&&<p role="alert" className="text-xs text-red-300 mt-2">{errors[f.codigo]}</p>}</div>)}</fieldset><div className="flex justify-between"><button className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>setStep(x=>x-1)}>Voltar</button><button className="bg-[#D8B46B] text-[#14171A] rounded-lg px-4 py-2 font-bold" disabled={busy} onClick={next}>{step===7?'Validar respostas':'Próxima etapa'}</button></div></>}</>}</main>;
 }
 
 
@@ -1365,59 +948,49 @@ const CM_BETA_TABS=[
  {id:'evolucao',label:'Evolução',Icon:TrendingUp},
  {id:'planos',label:'Planos',Icon:CreditCard}
 ];
-const CM_BETA_SECTIONS={
- chat:{title:'Seu acompanhamento',description:'O chat da nova metodologia será integrado em uma próxima etapa. Nenhuma mensagem é enviada à IA nesta tela.'},
- treino:{title:'Seu treino',description:'Seu planejamento de treino será disponibilizado após a integração do motor de treinamento e a revisão profissional.'},
- dieta:{title:'Sua alimentação',description:'Seu planejamento alimentar será disponibilizado após a integração do motor alimentar e a revisão profissional.'},
- planos:{title:'Planos e assinatura',description:'Você está utilizando uma conta beta. Nenhuma assinatura ou pagamento será iniciado nesta tela.'}
-};
+// Área do aluno: solicitações e atendimento persistidos, sem geração demonstrativa.
+const cmPedidoLabel={solicitada:'Solicitação enviada',recebida:'Recebida pela equipe',cancelada:'Cancelada'};
+const cmAreaCard='rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3';
+const cmAreaPrimary='w-full rounded-lg bg-[#D8B46B] text-[#14171A] p-3 font-bold disabled:opacity-40';
+function CMAtendimentoMensagens({messages,admin=false}){
+ return <div className="space-y-3">{!messages.length&&<p className="text-sm text-[#A3A8AD]">Nenhuma mensagem enviada.</p>}{messages.map(m=><article key={m.id} className={`rounded-xl border border-[#434A50] p-3 ${m.origem===(admin?'equipe':'aluno')?'ml-8 bg-[#292E33]':'mr-8 bg-[#1B1E22]'}`}><p className="text-xs text-[#D8B46B]">{m.origem==='aluno'?(admin?'Aluno':'Você'):(admin?'Você / equipe':'Equipe')} · {new Date(m.criada_em).toLocaleString('pt-BR')}</p><p className="whitespace-pre-wrap break-words text-sm mt-1">{m.mensagem}</p></article>)}</div>;
+}
 function CMBetaShell({tab,setTab,email,onSignOut}){
- const [saved,setSaved]=useState(null);
- const firstLoad=useRef(true);
- const [notice,setNotice]=useState('');
- const onLoaded=(hasRecord)=>{
-  setSaved(hasRecord);
-  if(firstLoad.current){firstLoad.current=false;if(!hasRecord)setTab(current=>current==='inicio'?'questionario':current);}
- };
- const onSavedChange=(hasRecord,action)=>{
-  setSaved(hasRecord);
-  setNotice(action==='salvar'?'Anamnese de teste salva com sucesso.':'Anamnese de teste excluída.');
-  if(action==='salvar')setTab('inicio');
- };
- const current=CM_BETA_SECTIONS[tab];
- const questionButton=<button type="button" className="w-full rounded-lg bg-[#D8B46B] text-[#14171A] p-3 font-bold" onClick={()=>setTab('questionario')}>{saved?'Consultar ou editar anamnese':'Preencher anamnese de teste'}</button>;
+ const [saved,setSaved]=useState(null),[data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[draft,setDraft]=useState('');
+ const firstLoad=useRef(true),alive=useRef(false),running=useRef(false);
+ async function run(action='consultar',extra={}){
+  if(running.current)return false;running.current=true;setBusy(true);setError('');setNotice('');
+  try{const {data:d,error:e}=await supabase.rpc('cm_aluno_area',{p_acao:action,...extra});if(e)throw e;if(!d||!Array.isArray(d.solicitacoes)||!Array.isArray(d.mensagens)||!Array.isArray(d.catalogo)||d.publicacao_autorizada!==false)throw new Error('Resposta inesperada.');if(alive.current){setData(d);setSaved(d.anamnese_salva===true);if(action==='solicitar')setNotice('Solicitação enviada à equipe.');if(action==='cancelar')setNotice('Solicitação cancelada.');if(action==='mensagem'){setDraft('');setNotice('Mensagem enviada.');}}return true;}
+  catch(e){if(alive.current)setError(e?.code==='22023'?'Confira os dados obrigatórios ou tente novamente em instantes.':'Não foi possível concluir a operação. Tente novamente.');return false;}
+  finally{running.current=false;if(alive.current)setBusy(false);}
+ }
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+ useEffect(()=>{if(tab!=='questionario')run();},[tab]);
+ const onLoaded=has=>{setSaved(has);if(firstLoad.current){firstLoad.current=false;if(!has)setTab(t=>t==='inicio'?'questionario':t);}};
+ const onSavedChange=(has,action)=>{setSaved(has);if(action==='salvar')setTab('inicio');run();};
+ const questionButton=<button type="button" className={cmAreaPrimary} onClick={()=>setTab('questionario')}>{saved?'Consultar ou editar anamnese':'Preencher anamnese'}</button>;
+ const statusFor=dom=>data?.solicitacoes.find(x=>x.dominio===dom);
+ const requestPanel=dom=>{const req=statusFor(dom),active=req&&req.status!=='cancelada',needEval=dom==='treino'&&data?.avaliacoes===0;return <section className={cmAreaCard}><h3 className="font-semibold">{dom==='treino'?'Solicitar planejamento de treino':'Solicitar planejamento alimentar'}</h3><p className="text-sm text-[#A3A8AD]">{active?cmPedidoLabel[req.status]:'Nenhum planejamento disponibilizado para sua conta.'}</p>{active?<><p className="text-xs text-[#A3A8AD]">Enviado em {new Date(req.criada_em).toLocaleString('pt-BR')}. O recebimento não equivale a aprovação profissional.</p><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>{if(window.confirm('Cancelar esta solicitação?'))run('cancelar',{p_dominio:dom});}}>Cancelar solicitação</button></>:!saved?<button type="button" className={cmAreaPrimary} onClick={()=>setTab('questionario')}>Completar anamnese</button>:needEval?<button type="button" className={cmAreaPrimary} onClick={()=>setTab('evolucao')}>Registrar avaliação</button>:<button type="button" className={cmAreaPrimary} disabled={busy||!data} onClick={()=>run('solicitar',{p_dominio:dom})}>Enviar solicitação</button>}<button type="button" className={cmPreviewBtn} onClick={()=>setTab('chat')}>Falar com a equipe</button></section>;};
  return <>
-  {/* Mantém o formulário montado ao trocar de aba, preservando alterações locais. */}
-  <div className={tab==='questionario'?'flex-1 min-h-0 flex flex-col':'hidden'} aria-hidden={tab!=='questionario'}>
-   <CMBetaAluno onSignOut={onSignOut} onLoaded={onLoaded} onSavedChange={onSavedChange}/>
-  </div>
+  <div className={tab==='questionario'?'flex-1 min-h-0 flex flex-col':'hidden'} aria-hidden={tab!=='questionario'}><CMBetaAluno onSignOut={onSignOut} onLoaded={onLoaded} onSavedChange={onSavedChange}/></div>
   {tab!=='questionario'&&<main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-   <p className="text-xs font-bold text-[#D8B46B]">ALUNO BETA · AMBIENTE DE TESTE</p>
-   {notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
-   {tab==='inicio'&&<>
-    <h2 className="text-2xl font-bold">Seu resumo diário</h2>
-    <p className="text-sm text-[#A3A8AD]">Bem-vindo ao Corpo Em Movimento. Acompanhe sua jornada de homologação.</p>
-    <section className="rounded-xl border border-[#434A50] bg-[#1B1E22] p-4 space-y-3">
-     <div className="flex gap-3 items-center"><ShieldCheck className="text-[#D8B46B]" size={24}/><h3 className="font-semibold">Sua anamnese</h3></div>
-     <p className="text-sm text-[#A3A8AD]">{saved===null?'Verificando registro de teste…':saved?'Respostas de teste salvas no Supabase.':'Nenhuma anamnese salva nesta conta.'}</p>
-     {questionButton}
-    </section>
-    <CMBetaEvolution key="resumo-evolucao" compact onNavigate={()=>setTab('evolucao')}/>
-    <div className="grid grid-cols-2 gap-3">{CM_BETA_TABS.filter(t=>t.id!=='inicio').map(({id,label,Icon})=><button key={id} type="button" onClick={()=>setTab(id)} className="text-left rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-2"><Icon size={23} className="text-[#D8B46B]"/><span className="block font-semibold text-sm">{label}</span><span className="block text-xs text-[#A3A8AD]">{id==='evolucao'?'Avaliações e histórico':'Em preparação'}</span></button>)}</div>
-   </>}
-   {tab==='perfil'&&<>
-    <h2 className="text-xl font-bold">Meu perfil</h2>
-    <section className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><p className="text-xs text-[#A3A8AD]">Conta beta autenticada</p><p className="text-sm break-all">{email||'Conta de teste'}</p>{questionButton}<button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair da conta</button></section>
-   </>}
+   {error&&<p role="alert" className="text-sm text-red-200">{error}</p>}{notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
+   {tab==='inicio'&&<><h2 className="text-2xl font-bold">Seu resumo diário</h2><section className={cmAreaCard}><h3 className="font-semibold">Sua anamnese</h3><p className="text-sm text-[#A3A8AD]">{saved===null?'Carregando…':saved?'Questionário preenchido.':'Complete seu questionário.'}</p>{questionButton}</section><CMBetaEvolution key="resumo-evolucao" compact onNavigate={()=>setTab('evolucao')}/><section className={cmAreaCard}><h3 className="font-semibold">Seus planejamentos</h3>{['treino','dieta'].map(dom=><button key={dom} type="button" className={cmPreviewBtn+' w-full text-left'} onClick={()=>setTab(dom)}>{dom==='treino'?'Treino':'Alimentação'} · {statusFor(dom)?cmPedidoLabel[statusFor(dom).status]:'Sem solicitação'}</button>)}</section></>}
+   {tab==='perfil'&&<><h2 className="text-xl font-bold">Meu perfil</h2><section className={cmAreaCard}><p className="text-sm break-all">{email}</p>{questionButton}<button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair da conta</button></section></>}
    {tab==='evolucao'&&<CMBetaEvolution key="evolucao-completa"/>}
-   {current&&<>
-    <h2 className="text-xl font-bold">{current.title}</h2>
-    <section className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-5 space-y-3"><p className="text-xs font-semibold text-[#D8B46B]">EM PREPARAÇÃO</p><p className="text-sm text-[#A3A8AD] leading-relaxed">{current.description}</p><button type="button" className={cmPreviewBtn} onClick={()=>setTab('inicio')}>Voltar ao início</button></section>
-   </>}
-   {!current&&!['inicio','perfil','evolucao'].includes(tab)&&<button type="button" className={cmPreviewBtn} onClick={()=>setTab('inicio')}>Voltar ao início</button>}
+   {(tab==='treino'||tab==='dieta')&&<><h2 className="text-xl font-bold">{tab==='treino'?'Meu treino':'Minha alimentação'}</h2>{!data?<p className="text-sm">{busy?'Carregando…':'Não foi possível carregar.'}</p>:requestPanel(tab)}<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run()}>Atualizar</button></>}
+   {tab==='chat'&&<><div className="flex items-center justify-between"><h2 className="text-xl font-bold">Atendimento</h2><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run()}>Atualizar</button></div><p className="text-sm text-[#A3A8AD]">Canal de atendimento administrativo. Não envie informações de saúde ou documentos pessoais.</p>{data&&<CMAtendimentoMensagens messages={data.mensagens}/>}<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(draft.trim())run('mensagem',{p_mensagem:draft.trim()});}}><label className="text-sm" htmlFor="cm-msg">Mensagem</label><textarea id="cm-msg" className={cmPreviewBox} rows={3} maxLength={1000} value={draft} onChange={e=>setDraft(e.target.value)} required/><button className={cmAreaPrimary} disabled={busy||!data||!draft.trim()}>Enviar mensagem</button></form></>}
+   {tab==='planos'&&<><h2 className="text-xl font-bold">Planos e assinatura</h2>{data&&<><section className={cmAreaCard}><h3 className="font-semibold">Sua assinatura</h3><p className="text-sm">{data.assinatura?`${data.catalogo.find(x=>x.codigo===data.assinatura.plano_codigo)?.nome||data.assinatura.plano_codigo} · ${cmPreviewLabel(data.assinatura.status)}`:'Nenhuma assinatura cadastrada.'}</p></section>{data.catalogo.map(p=><article className={cmAreaCard} key={p.codigo}><h3 className="font-semibold">{p.nome}</h3><p className="text-sm">{p.descricao}</p><p className="text-[#D8B46B]">{(p.valor_mensal_centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}/mês</p></article>)}<p className="text-sm text-[#A3A8AD]">A contratação online ainda não está disponível. Para consultar condições, fale com a equipe.</p><button type="button" className={cmAreaPrimary} onClick={()=>setTab('chat')}>Consultar condições</button></>}<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run()}>Atualizar</button></>}
   </main>}
-  <nav className="shrink-0 border-t border-[#30353A] flex bg-[#111316] px-1 pt-1 pb-[env(safe-area-inset-bottom)]" aria-label="Menu principal beta">{CM_BETA_TABS.map(({id,label,Icon})=><button type="button" key={id} onClick={()=>setTab(id)} aria-current={tab===id?'page':undefined} className={`min-w-0 flex-1 flex flex-col justify-center items-center min-h-[60px] gap-1 border-t-2 text-[10px] transition-colors ${tab===id?'border-[#D8B46B] text-[#D8B46B]':'border-transparent text-[#858B91] hover:text-[#F2F3F4]'}`}><Icon size={19} strokeWidth={tab===id?2.3:1.8}/><span className="truncate max-w-full">{label}</span></button>)}</nav>
+  <nav className="shrink-0 border-t border-[#30353A] flex bg-[#111316] px-1 pt-1 pb-[env(safe-area-inset-bottom)]" aria-label="Menu principal">{CM_BETA_TABS.map(({id,label,Icon})=><button type="button" key={id} onClick={()=>setTab(id)} aria-current={tab===id?'page':undefined} className={`min-w-0 flex-1 flex flex-col justify-center items-center min-h-[60px] gap-1 border-t-2 text-[10px] ${tab===id?'border-[#D8B46B] text-[#D8B46B]':'border-transparent text-[#858B91]'}`}><Icon size={19}/><span className="truncate max-w-full">{label}</span></button>)}</nav>
  </>;
+}
+function CMEquipeAtendimento(){
+ const [data,setData]=useState(null),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState('');
+ const running=useRef(false),alive=useRef(false);
+ async function run(acao='listar',aluno=null,extra={}){if(running.current)return;running.current=true;setBusy(true);setError('');try{const {data:d,error:e}=await supabase.rpc('cm_equipe_atendimento',{p_acao:acao,p_aluno:aluno,...extra});if(e)throw e;if(!d||!Array.isArray(d.contas)||!Array.isArray(d.solicitacoes)||!Array.isArray(d.mensagens))throw new Error('Resposta inesperada');if(alive.current){setData(d);setSelected(aluno||'');if(acao==='responder')setDraft('');}}catch(e){if(alive.current)setError('Não foi possível carregar ou atualizar o atendimento.');}finally{running.current=false;if(alive.current)setBusy(false);}}
+ useEffect(()=>{alive.current=true;run();return()=>{alive.current=false;};},[]);
+ return <section className="space-y-4"><div className="flex justify-between items-center"><h3 className="font-semibold">Solicitações e atendimento</h3><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run(selected?'consultar':'listar',selected||null)}>Atualizar</button></div>{error&&<p role="alert" className="text-red-200 text-sm">{error}</p>}{data&&<><label className="block text-sm">Aluno<select className={cmPreviewBox} value={selected} disabled={busy} onChange={e=>{setDraft('');run(e.target.value?'consultar':'listar',e.target.value||null);}}><option value="">Todas as solicitações</option>{data.contas.map(c=><option key={c.user_id} value={c.user_id}>{c.email||c.user_id}{c.ultima_mensagem?' · tem mensagens':''}</option>)}</select></label><p className="text-xs text-[#A3A8AD]">Receber uma solicitação é uma ação administrativa, não uma aprovação de planejamento.</p>{!data.solicitacoes.length&&<p className="text-sm">Nenhuma solicitação.</p>}{data.solicitacoes.map(s=><article key={s.user_id+s.dominio} className={cmAreaCard}><p className="text-sm break-all">{data.contas.find(c=>c.user_id===s.user_id)?.email||s.user_id}</p><p className="font-semibold">{s.dominio==='treino'?'Treino':'Alimentação'} · {cmPedidoLabel[s.status]}</p><p className="text-xs">{new Date(s.criada_em).toLocaleString('pt-BR')}</p>{s.status==='solicitada'&&<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run('receber',s.user_id,{p_dominio:s.dominio})}>Marcar recebida</button>}</article>)}{selected&&<><h3 className="font-semibold">Mensagens do aluno</h3><CMAtendimentoMensagens messages={data.mensagens} admin/><form className="space-y-2" onSubmit={e=>{e.preventDefault();if(draft.trim())run('responder',selected,{p_mensagem:draft.trim()});}}><label htmlFor="cm-equipe-msg" className="text-sm">Resposta administrativa</label><textarea id="cm-equipe-msg" className={cmPreviewBox} rows={3} maxLength={1000} required value={draft} onChange={e=>setDraft(e.target.value)}/><button className={cmAreaPrimary} disabled={busy||!draft.trim()}>Enviar resposta</button></form></>}</>}</section>;
 }
 
 // 10C: medidas fictícias por conta beta. Sem prescrição ou classificação clínica.
@@ -1448,7 +1021,7 @@ function CMBetaWeightChart({rows}){
  const values=rows.slice(0,12).reverse();if(values.length<2)return <p className="text-sm text-[#A3A8AD]">Cadastre duas datas para visualizar o gráfico.</p>;
  const min=Math.min(...values.map(r=>Number(r.peso_kg))),max=Math.max(...values.map(r=>Number(r.peso_kg)));
  const span=Math.max(max-min,1);const x=i=>30+i*260/(values.length-1);const y=r=>105-(Number(r.peso_kg)-min)/span*80;
- return <div><svg viewBox="0 0 320 130" role="img" aria-label="Gráfico de peso de teste, em ordem cronológica, até 12 registros" className="w-full h-auto"><line x1="25" y1="110" x2="295" y2="110" stroke="#434A50"/><polyline points={values.map((r,i)=>`${x(i)},${y(r)}`).join(' ')} fill="none" stroke="#D8B46B" strokeWidth="2.5"/>{values.map((r,i)=><circle key={r.data_avaliacao} cx={x(i)} cy={y(r)} r="3.5" fill="#D8B46B"><title>{cmEvDate(r.data_avaliacao)}: {cmEvFormat(r.peso_kg)} kg</title></circle>)}</svg><div className="flex justify-between text-xs text-[#A3A8AD]"><span>{cmEvDate(values[0].data_avaliacao)}</span><span>{cmEvDate(values.at(-1).data_avaliacao)}</span></div><p className="text-xs text-[#A3A8AD] mt-2">Até 12 registros recentes, espaçados por ordem de registro. Faixa: {cmEvFormat(min)}–{cmEvFormat(max)} kg.</p></div>;
+ return <div><svg viewBox="0 0 320 130" role="img" aria-label="Gráfico de peso, em ordem cronológica, até 12 registros" className="w-full h-auto"><line x1="25" y1="110" x2="295" y2="110" stroke="#434A50"/><polyline points={values.map((r,i)=>`${x(i)},${y(r)}`).join(' ')} fill="none" stroke="#D8B46B" strokeWidth="2.5"/>{values.map((r,i)=><circle key={r.data_avaliacao} cx={x(i)} cy={y(r)} r="3.5" fill="#D8B46B"><title>{cmEvDate(r.data_avaliacao)}: {cmEvFormat(r.peso_kg)} kg</title></circle>)}</svg><div className="flex justify-between text-xs text-[#A3A8AD]"><span>{cmEvDate(values[0].data_avaliacao)}</span><span>{cmEvDate(values.at(-1).data_avaliacao)}</span></div><p className="text-xs text-[#A3A8AD] mt-2">Até 12 registros recentes, espaçados por ordem de registro. Faixa: {cmEvFormat(min)}–{cmEvFormat(max)} kg.</p></div>;
 }
 function CMBetaEvolution({compact=false,onNavigate}){
  const [rows,setRows]=useState([]),[ready,setReady]=useState(false),[hasAnamnese,setHasAnamnese]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[form,setForm]=useState(cmEvEmpty),[editing,setEditing]=useState(null),[deleteDate,setDeleteDate]=useState(null);
@@ -1456,7 +1029,7 @@ function CMBetaEvolution({compact=false,onNavigate}){
  const apply=data=>{if(data?.modo!=='beta_medidas_ficticias'||!Array.isArray(data.registros)||['geracao_autorizada','promocao_autorizada','publicacao_autorizada','coleta_real_autorizada'].some(k=>data[k]!==false))throw new Error('Retorno inesperado do servidor.');setRows(data.registros);setHasAnamnese(data.anamnese_salva===true);setReady(true);};
  async function run(action,args={}){
   setBusy(true);setError('');setNotice('');
-  try{const {data,error:err}=await supabase.rpc('cm_beta_evolucao',{p_acao:action,...args});if(err)throw err;if(!alive.current)return;apply(data);if(action==='salvar'){setForm(cmEvEmpty());setEditing(null);setNotice('Avaliação de teste salva.');}if(action==='excluir'){setDeleteDate(null);setForm(cmEvEmpty());setEditing(null);setNotice('Registro de teste excluído.');}}
+  try{const {data,error:err}=await supabase.rpc('cm_beta_evolucao',{p_acao:action,...args});if(err)throw err;if(!alive.current)return;apply(data);if(action==='salvar'){setForm(cmEvEmpty());setEditing(null);setNotice('Avaliação salva.');}if(action==='excluir'){setDeleteDate(null);setForm(cmEvEmpty());setEditing(null);setNotice('Registro excluído.');}}
   catch(err){if(alive.current)setError(err.message||'Não foi possível acessar a evolução.');}
   finally{if(alive.current)setBusy(false);}
  }
@@ -1469,12 +1042,12 @@ function CMBetaEvolution({compact=false,onNavigate}){
   {error&&<p role="alert" className="text-sm text-red-200 break-words">{error}</p>}{notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
   {!ready?<p className="text-sm text-[#A3A8AD]">{busy?'Consultando histórico…':'Não foi possível carregar. Tente atualizar.'}</p>:<>{summary}{latest&&<p className="text-xs text-[#A3A8AD]">Última avaliação: {cmEvDate(latest.data_avaliacao)}. IMC apenas descritivo, sem diagnóstico.</p>}{compact?<button type="button" className={cmPreviewBtn+' w-full'} onClick={onNavigate}>Abrir avaliações e histórico</button>:<>
    <div className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-2"><h3 className="font-semibold">Histórico do peso</h3><CMBetaWeightChart rows={rows}/></div>
-   <form onSubmit={save} className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><h3 className="font-semibold">{editing?'Editar avaliação':'Nova avaliação de teste'}</h3><p className="text-xs text-[#A3A8AD]">Use apenas medidas fictícias. Não realize testes de esforço por orientação desta tela.</p>{!hasAnamnese&&<p className="text-sm text-amber-200">Salve a anamnese de teste antes de cadastrar medidas.</p>}
+   <form onSubmit={save} className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><h3 className="font-semibold">{editing?'Editar avaliação':'Nova avaliação'}</h3><p className="text-xs text-[#A3A8AD]">Ainda não informe medidas reais de saúde. O IMC é apenas descritivo.</p>{!hasAnamnese&&<p className="text-sm text-amber-200">Salve a anamnese antes de cadastrar medidas.</p>}
     <label className="block text-sm">Data<input className="block w-full mt-1 rounded-lg bg-[#14171A] border border-[#434A50] p-2" type="date" required min="2000-01-01" max={cmBetaDate()} disabled={busy||!!editing||!hasAnamnese} value={form.data_avaliacao} onChange={e=>setForm(f=>({...f,data_avaliacao:e.target.value}))}/></label>
     {CM_EV_FIELDS.map(([k,label,min,max,required])=><label key={k} className="block text-sm">{label}{!required&&' (opcional)'}<input className="block w-full mt-1 rounded-lg bg-[#14171A] border border-[#434A50] p-2" type="text" inputMode="decimal" required={required} maxLength={8} placeholder={`${min}–${max}`} disabled={busy||!hasAnamnese} value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))}/></label>)}
-    <button disabled={busy||!hasAnamnese} type="submit" className="w-full rounded-lg bg-[#D8B46B] text-[#14171A] font-bold p-3 disabled:opacity-40">{busy?'Processando…':editing?'Salvar alteração':'Salvar avaliação de teste'}</button>{editing&&<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>{setEditing(null);setForm(cmEvEmpty());}}>Cancelar edição</button>}
+    <button disabled={busy||!hasAnamnese} type="submit" className="w-full rounded-lg bg-[#D8B46B] text-[#14171A] font-bold p-3 disabled:opacity-40">{busy?'Processando…':editing?'Salvar alteração':'Salvar avaliação'}</button>{editing&&<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>{setEditing(null);setForm(cmEvEmpty());}}>Cancelar edição</button>}
    </form>
-   <h3 className="font-semibold">Avaliações registradas</h3>{!rows.length&&<p className="text-sm text-[#A3A8AD]">Nenhuma avaliação cadastrada.</p>}{rows.map(r=><article key={r.data_avaliacao} className="rounded-xl border border-[#30353A] p-3 space-y-2"><div className="flex justify-between"><strong>{cmEvDate(r.data_avaliacao)}</strong><span className="text-[#D8B46B]">{cmEvFormat(r.peso_kg)} kg</span></div><p className="text-xs text-[#A3A8AD]">Altura: {cmEvFormat(r.altura_cm)} cm · IMC: {cmEvFormat(r.imc)}</p>{CM_EV_FIELDS.slice(2).filter(([k])=>r[k]!=null).map(([k,label])=><p key={k} className="text-xs text-[#A3A8AD]">{label}: {cmEvFormat(r[k])}</p>)}<div className="flex gap-2"><button type="button" disabled={busy||!hasAnamnese} className={cmPreviewBtn} onClick={()=>{setEditing(r.data_avaliacao);setForm({data_avaliacao:r.data_avaliacao,...Object.fromEntries(CM_EV_FIELDS.map(([k])=>[k,r[k]==null?'':String(r[k])]))});setNotice('Edite os campos no formulário acima.');}}>Editar</button><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(r.data_avaliacao)}>Excluir</button></div>{deleteDate===r.data_avaliacao&&<div className="space-y-2"><p className="text-sm">Excluir definitivamente esta avaliação de teste?</p><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>run('excluir',{p_data:r.data_avaliacao})}>Confirmar exclusão</button> <button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(null)}>Cancelar</button></div>}</article>)}
+   <h3 className="font-semibold">Avaliações registradas</h3>{!rows.length&&<p className="text-sm text-[#A3A8AD]">Nenhuma avaliação cadastrada.</p>}{rows.map(r=><article key={r.data_avaliacao} className="rounded-xl border border-[#30353A] p-3 space-y-2"><div className="flex justify-between"><strong>{cmEvDate(r.data_avaliacao)}</strong><span className="text-[#D8B46B]">{cmEvFormat(r.peso_kg)} kg</span></div><p className="text-xs text-[#A3A8AD]">Altura: {cmEvFormat(r.altura_cm)} cm · IMC: {cmEvFormat(r.imc)}</p>{CM_EV_FIELDS.slice(2).filter(([k])=>r[k]!=null).map(([k,label])=><p key={k} className="text-xs text-[#A3A8AD]">{label}: {cmEvFormat(r[k])}</p>)}<div className="flex gap-2"><button type="button" disabled={busy||!hasAnamnese} className={cmPreviewBtn} onClick={()=>{setEditing(r.data_avaliacao);setForm({data_avaliacao:r.data_avaliacao,...Object.fromEntries(CM_EV_FIELDS.map(([k])=>[k,r[k]==null?'':String(r[k])]))});setNotice('Edite os campos no formulário acima.');}}>Editar</button><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(r.data_avaliacao)}>Excluir</button></div>{deleteDate===r.data_avaliacao&&<div className="space-y-2"><p className="text-sm">Excluir definitivamente esta avaliação?</p><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>run('excluir',{p_data:r.data_avaliacao})}>Confirmar exclusão</button> <button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(null)}>Cancelar</button></div>}</article>)}
    <p className="text-xs text-[#A3A8AD]">Histórico de até 100 datas por conta. Não calcula gordura corporal nem libera progressão automática.</p>
   </>}</>}
  </section>;
