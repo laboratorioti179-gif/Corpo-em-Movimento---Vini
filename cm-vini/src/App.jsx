@@ -1216,30 +1216,67 @@ function CampoPreview({field:f,value,onChange,id}){
  return <div className="space-y-1">{title}{f.tipo==='selecao'?<select id={name} className={cmPreviewBox} value={value??''} onChange={e=>onChange(e.target.value)}><option value="">Selecione</option>{(f.opcoes||[]).map(o=><option key={o} value={o}>{cmPreviewLabel(o)}</option>)}</select>:f.tipo==='numero'?<input id={name} className={cmPreviewBox} type="number" value={value??''} min={f.minimo??f.minimo_exclusivo} max={f.maximo} step={f.inteiro?1:'any'} onChange={e=>onChange(e.target.value)}/>:f.tipo==='texto'?<textarea id={name} className={cmPreviewBox} rows={2} maxLength={500} placeholder="Somente exemplo fictício" value={value??''} onChange={e=>onChange(e.target.value)}/>:<p className="text-amber-200 text-xs">Tipo ainda não suportado: {f.tipo}</p>}{f.exige_texto_privacidade_aprovado&&<p className="text-xs text-amber-200">Texto de privacidade pendente. Esta opção é apenas uma demonstração, não é consentimento real.</p>}</div>;
 }
 
+function cmValidateValue(f,v){
+ const empty=v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0);
+ if(empty)return f.obrigatorio?'Preenchimento obrigatório.':null;
+ switch(f.tipo){
+  case 'numero': {const n=Number(v); if((typeof v!=='number'&&typeof v!=='string')||String(v).trim()===''||!Number.isFinite(n)||(f.inteiro&&!Number.isInteger(n))||(f.minimo!=null&&n<f.minimo)||(f.maximo!=null&&n>f.maximo)||(f.minimo_exclusivo!=null&&n<=f.minimo_exclusivo))return 'Informe um número dentro dos limites do campo.';break;}
+  case 'selecao': if(!(f.opcoes||[]).includes(v))return 'Selecione uma opção válida.';break;
+  case 'texto': if(typeof v!=='string'||!v.trim()||v.length>500)return 'Informe um texto válido de até 500 caracteres.';break;
+  case 'multipla': if(!Array.isArray(v)||new Set(v).size!==v.length||v.some(x=>!(f.opcoes||[]).includes(x)))return 'Opções inválidas.';break;
+  case 'lista_objetos': if(!Array.isArray(v)||v.length>5||v.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(k=>!(f.campos||[]).some(s=>s.codigo===k))||(f.campos||[]).some(s=>cmValidateValue(s,item[s.codigo]))))return 'Confira os itens da lista.';break;
+  default:return 'Tipo de campo não suportado.';
+ }
+ if(f.codigo==='autorizacao_dados_saude'&&v!=='sim')return 'A confirmação é necessária somente para este teste fictício.';
+ return null;
+}
+function cmValidateSteps(stages,answers){
+ const errors={};for(const stage of stages)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[]){if(cmPreviewVisible(f,answers)){const e=cmValidateValue(f,answers[f.codigo]);if(e)errors[f.codigo]=e;}}return errors;
+}
+
 function CMQuestionarioPreview({supabase,userId}){
  const [config,setConfig]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[step,setStep]=useState(0),[answers,setAnswers]=useState({}),[done,setDone]=useState(false),[retry,setRetry]=useState(0);
- useEffect(()=>{let alive=true;setConfig(null);setLoading(true);setError('');setAnswers({});setStep(0);setDone(false);
+ const [errors,setErrors]=useState({}),[fixtureMode,setFixtureMode]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[saved,setSaved]=useState(null);
+ useEffect(()=>{let alive=true;setConfig(null);setLoading(true);setError('');setAnswers({});setStep(0);setDone(false);setErrors({});setFixtureMode(false);setNotice('');setSaved(null);
   (async()=>{try{const {data,error}=await supabase.rpc('cm_questionario_preview');if(error)throw error;
     if(data?.versao!=='0.1.0-rascunho'||data?.modo!=='previa_documental'||data.coleta_autorizada!==false||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||!Array.isArray(data.etapas)||data.etapas.length!==8)throw new Error('Configuração incompatível.');
     if(alive)setConfig(data);
    }catch(e){if(alive)setError(e?.code==='42501'?'Esta conta não foi autorizada para homologação.':'Não foi possível carregar a prévia. Confira a RPC no Supabase.');}finally{if(alive)setLoading(false);}})();
   return ()=>{alive=false;};
  },[supabase,userId,retry]);
- const setField=(code,v)=>{setAnswers(old=>{const next={...old,[code]:v};for(const stage of config.etapas)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[])if(!cmPreviewVisible(f,next))delete next[f.codigo];return next;});};
- const restart=()=>{setAnswers({});setDone(false);setStep(0);};
+ const setField=(code,v)=>{setFixtureMode(false);setNotice('');setErrors({});setAnswers(old=>{const next={...old,[code]:v};for(const stage of config.etapas)for(const q of stage.perguntas)for(const f of q.configuracao.campos||[])if(!cmPreviewVisible(f,next))delete next[f.codigo];return next;});};
+ const restart=()=>{setAnswers({});setDone(false);setStep(0);setErrors({});setFixtureMode(false);setNotice('');};
+ const rpc=async(action)=>{
+  if(busy)return;setBusy(true);setNotice('');
+  try{const {data,error}=await supabase.rpc('cm_anamnese_homologacao',{p_acao:action});if(error)throw error;
+   if(data?.versao!=='0.1.0-rascunho'||data?.modo!=='homologacao_ficticia'||data.acao!==action||data.validacao_tecnica!==true||data.consentimento_real!==false||data.coleta_real_autorizada!==false||data.geracao_autorizada!==false||data.publicacao_autorizada!==false||typeof data.registro_salvo!=='boolean')throw new Error('Resposta incompatível.');
+   setSaved(data.registro_salvo?data.atualizado_em:null);
+   if(action==='limpar'){restart();setNotice('Registro fictício removido.');return;}
+   if(action==='consultar'&&!data.registro_salvo){setNotice('Nenhum registro fictício salvo nesta conta.');return;}
+   if(!data.respostas||typeof data.respostas!=='object'||Array.isArray(data.respostas)||Object.keys(cmValidateSteps(config.etapas,data.respostas)).length)throw new Error('Exemplo inválido.');
+   if(action==='salvar'&&!data.registro_salvo)throw new Error('Gravação não confirmada.');
+   setAnswers(data.respostas);setFixtureMode(true);setErrors({});
+   if(action==='salvar'){setDone(true);setNotice('Anamnese fictícia validada e salva no Supabase.');}
+   else {setDone(false);setStep(0);setNotice(action==='consultar'?'Registro fictício recuperado do Supabase.':'Exemplo fictício carregado. Percorra as oito etapas para salvar.');}
+  }catch(e){setNotice(e?.code==='42501'?'Conta não autorizada.':'Não foi possível concluir a operação. Confira a RPC 10B e tente novamente.');}finally{setBusy(false);}
+ };
+ const next=()=>{const stages=step===7?config.etapas:[config.etapas[step]], issues=cmValidateSteps(stages,answers);setErrors(issues);if(Object.keys(issues).length){const first=config.etapas.findIndex(s=>s.perguntas.some(q=>(q.configuracao.campos||[]).some(f=>issues[f.codigo])));if(first>=0)setStep(first);return;}if(step===7){setDone(true);setNotice('');}else setStep(s=>s+1);};
  if(loading)return <p className="text-sm text-[#A3A8AD]">Carregando questionário...</p>;
  if(error)return <section className="space-y-3"><p role="alert" className="text-sm text-amber-200">{error}</p><button type="button" className={cmPreviewBtn} onClick={()=>setRetry(x=>x+1)}>Tentar novamente</button></section>;
  if(!config)return null;
  const current=config.etapas[step];
  return <section className="space-y-4">
-  <div className="border-l-4 border-[#D8B46B] pl-3"><p className="text-xs text-[#D8B46B] font-semibold">HOMOLOGAÇÃO · {config.versao}</p><h3 className="text-xl font-bold">Novo questionário CEM</h3><p className="text-xs text-[#A3A8AD] mt-2">Use somente dados fictícios. Nada digitado aqui será salvo ou enviado. A prévia não altera o questionário atual.</p></div>
-  {done?<div className="rounded-lg border border-[#434A50] p-4 space-y-3"><h4 className="font-semibold">Prévia concluída</h4><p className="text-sm text-[#A3A8AD]">As oito telas foram disponibilizadas. Nenhuma resposta foi gravada. Validação de preenchimento e consentimento real serão implementados posteriormente.</p><button type="button" onClick={restart} className={cmPreviewBtn}>Reiniciar prévia</button></div>:<>
-  <div className="flex justify-between items-center text-xs text-[#A3A8AD]"><span>Etapa {step+1} de {config.etapas.length}</span><button type="button" className="text-[#D8B46B] underline" onClick={restart}>Limpar exemplo</button></div>
+  <div className="border-l-4 border-[#D8B46B] pl-3"><p className="text-xs text-[#D8B46B] font-semibold">HOMOLOGAÇÃO · {config.versao} · 10B</p><h3 className="text-xl font-bold">Novo questionário CEM</h3><p className="text-xs text-[#A3A8AD] mt-2">Não informe dados reais. A digitação manual fica apenas na memória desta tela. Somente o exemplo fixo do servidor pode ser salvo. A confirmação não constitui consentimento real.</p></div>
+  <div className="flex flex-wrap gap-2"><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('exemplo')}>Carregar exemplo fictício</button><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('consultar')}>Consultar salvo</button><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>rpc('limpar')}>Excluir teste salvo</button></div>
+  <p className="text-xs text-[#A3A8AD]">{fixtureMode?'Modo exemplo fixo — edições desativam o salvamento.':'Modo prévia manual — sem envio das respostas.'}{saved?' Registro salvo confirmado.':''}</p>
+  {notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
+  {done?<div className="rounded-lg border border-[#434A50] p-4 space-y-3"><h4 className="font-semibold">Validação local concluída</h4><p className="text-sm text-[#A3A8AD]">{fixtureMode?'O exemplo fixo pode ser validado e armazenado pelo servidor.':'A prévia manual não será enviada. Carregue o exemplo fictício para testar a persistência.'}</p><div className="flex flex-wrap gap-2"><button type="button" onClick={restart} disabled={busy} className={cmPreviewBtn}>Reiniciar prévia</button><button type="button" disabled={busy||!fixtureMode} onClick={()=>rpc('salvar')} className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A] disabled:opacity-40">{busy?'Processando...':'Salvar exemplo fictício'}</button></div></div>:<>
+  <div className="flex justify-between items-center text-xs text-[#A3A8AD]"><span>Etapa {step+1} de {config.etapas.length}</span><button type="button" disabled={busy} className="text-[#D8B46B] underline" onClick={restart}>Limpar prévia</button></div>
   <div className="h-2 rounded-full overflow-hidden bg-[#30353A]"><div className="h-full bg-[#D8B46B]" style={{width:`${(step+1)/config.etapas.length*100}%`}}/></div>
   <h4 className="text-lg font-semibold">{current.titulo_etapa}</h4>
-  {current.perguntas.map(q=><React.Fragment key={`${q.categoria}:${q.codigo}`}>{(q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-3"><CampoPreview field={f} id={`cem-${step}`} value={answers[f.codigo]} onChange={v=>setField(f.codigo,v)}/></div>)}</React.Fragment>)}
-  <p className="text-xs text-[#A3A8AD]">* Campo marcado como obrigatório na configuração. Nesta prévia é possível navegar sem responder.</p>
-  <div className="flex justify-between gap-3"><button type="button" className={cmPreviewBtn} disabled={step===0} onClick={()=>setStep(s=>s-1)}>Voltar</button><button type="button" className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A]" onClick={()=>{if(step===7){setAnswers({});setDone(true);}else setStep(s=>s+1);}}>{step===7?'Concluir prévia':'Próxima etapa'}</button></div>
+  <fieldset disabled={busy} className="space-y-4 min-w-0 border-0 p-0">{current.perguntas.map(q=><React.Fragment key={`${q.categoria}:${q.codigo}`}>{(q.configuracao.campos||[]).filter(f=>cmPreviewVisible(f,answers)).map(f=><div key={f.codigo} className="rounded-lg bg-[#1B1E22] border border-[#30353A] p-3"><CampoPreview field={f} id={`cem-${step}`} value={answers[f.codigo]} onChange={v=>setField(f.codigo,v)}/>{errors[f.codigo]&&<p role="alert" className="text-xs text-red-300 mt-2">{errors[f.codigo]}</p>}</div>)}</React.Fragment>)}</fieldset>
+  <p className="text-xs text-[#A3A8AD]">* Campo obrigatório na configuração documental. A validação técnica não significa aptidão clínica.</p>
+  <div className="flex justify-between gap-3"><button type="button" className={cmPreviewBtn} disabled={busy||step===0} onClick={()=>{setErrors({});setStep(s=>s-1);}}>Voltar</button><button type="button" disabled={busy} className="rounded-lg px-4 py-2 text-sm font-semibold bg-[#D8B46B] text-[#14171A] disabled:opacity-40" onClick={next}>{step===7?'Validar prévia':'Próxima etapa'}</button></div>
   </>}
  </section>;
 }
