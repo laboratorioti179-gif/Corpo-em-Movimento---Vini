@@ -957,7 +957,7 @@ function CMAtendimentoMensagens({messages,admin=false}){
 }
 // Chat de conversa livre; histórico restrito à conta autenticada.
 function CMChatConversacional(){
- const [messages,setMessages]=useState([]),[pending,setPending]=useState(false),[draft,setDraft]=useState(''),[sending,setSending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[channel,setChannel]=useState('ia'),[allow,setAllow]=useState(false);
+ const [messages,setMessages]=useState([]),[pending,setPending]=useState(false),[draft,setDraft]=useState(''),[sending,setSending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[allow,setAllow]=useState(false);
  const mounted=useRef(false),lock=useRef(false),scroll=useRef(null),retry=useRef(null),follow=useRef(true);
  const lastId=messages.at(-1)?.id;
  async function load(action='consultar',params={}){
@@ -971,14 +971,14 @@ function CMChatConversacional(){
  }
  useEffect(()=>{mounted.current=true;load();const timer=setInterval(()=>{if(document.visibilityState==='visible')load();},3000);return()=>{mounted.current=false;clearInterval(timer);};},[]);
  useEffect(()=>{if(follow.current&&scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;},[lastId,pending]);
- async function send(e){e?.preventDefault();const text=draft.trim();if(!text||sending||!ready||(channel==='ia'&&(!allow||pending)))return;
-  const key=JSON.stringify([text,channel]);if(retry.current?.key!==key)retry.current={key,id:crypto.randomUUID()};
-  await load('enviar',{p_mensagem:text,p_requisicao:retry.current.id,p_canal:channel,p_consentimento:channel==='ia'&&allow});
+ async function send(e){e?.preventDefault();const text=draft.trim();if(!text||sending||!ready||(!allow||pending))return;
+  const key=JSON.stringify([text,'ia']);if(retry.current?.key!==key)retry.current={key,id:crypto.randomUUID()};
+  await load('enviar',{p_mensagem:text,p_requisicao:retry.current.id,p_canal:'ia',p_consentimento:allow});
  }
  const fmtDate=x=>new Date(x).toLocaleDateString('pt-BR');
  const fmtTime=x=>new Date(x).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
  return <section className="flex flex-col flex-1 min-h-0 bg-[#06271C]" translate="no">
-  <header className="shrink-0 px-4 py-3 bg-[#103C2D] border-b border-[#B99B60]/30 flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-[#B99B60] text-[#06271C] flex items-center justify-center"><MessageCircle size={23}/></div><div className="flex-1 min-w-0"><h2 className="font-bold">Assistente CEM</h2><p className="text-xs text-white/70">{pending?'Preparando resposta…':'Inteligência artificial e equipe'}</p></div><button type="button" aria-label="Atualizar conversa" onClick={()=>load()} className="p-2 text-[#D8B46B]"><RefreshCw size={19}/></button></header>
+  <header className="shrink-0 px-4 py-3 bg-[#103C2D] border-b border-[#B99B60]/30 flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-[#B99B60] text-[#06271C] flex items-center justify-center"><MessageCircle size={23}/></div><div className="flex-1 min-w-0"><h2 className="font-bold">Assistente CEM</h2><p className="text-xs text-white/70">{pending?'Preparando resposta…':'Inteligência artificial'}</p></div><button type="button" aria-label="Atualizar conversa" onClick={()=>load()} className="p-2 text-[#D8B46B]"><RefreshCw size={19}/></button></header>
   <div ref={scroll} onScroll={e=>{const x=e.currentTarget;follow.current=x.scrollHeight-x.scrollTop-x.clientHeight<120;}} role="log" aria-label="Histórico de conversa" aria-live="polite" className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-2" style={{backgroundImage:'radial-gradient(#B99B6015 1px, transparent 1px)',backgroundSize:'19px 19px'}}>
    {!ready&&!error&&<p className="text-center text-sm text-white/70">Carregando conversa…</p>}
    {ready&&!messages.length&&<div className="mx-auto max-w-sm rounded-xl bg-[#103C2D] border border-[#B99B60]/30 p-4 text-sm"><p className="font-semibold text-[#D8B46B]">Olá! Como você está hoje?</p><p className="mt-2">Podemos conversar sobre motivação, hábitos, dicas gerais de treino e sua rotina. Escreva sua mensagem abaixo.</p></div>}
@@ -987,11 +987,9 @@ function CMChatConversacional(){
   </div>
   <div className="shrink-0 border-t border-[#B99B60]/25 bg-[#103C2D] p-2 space-y-2">
    {error&&<p role="alert" className="text-xs text-red-200 px-1">{error}</p>}
-   <div className="flex gap-2 text-xs"><button type="button" onClick={()=>setChannel('ia')} aria-pressed={channel==='ia'} className={`rounded-full px-3 py-1 ${channel==='ia'?'bg-[#B99B60] text-[#06271C]':'border border-[#B99B60]/40'}`}>Assistente IA</button><button type="button" onClick={()=>setChannel('equipe')} aria-pressed={channel==='equipe'} className={`rounded-full px-3 py-1 ${channel==='equipe'?'bg-[#B99B60] text-[#06271C]':'border border-[#B99B60]/40'}`}>Falar com a equipe</button></div>
-   {channel==='ia'&&!allow&&<label className="flex items-start gap-2 text-xs text-white/80 px-1"><input type="checkbox" checked={allow} onChange={e=>setAllow(e.target.checked)} className="mt-1"/><span>Autorizo o envio desta conversa e de mensagens anteriores enviadas à IA para processamento pela OpenAI. Não envie dados pessoais ou informações clínicas. Para atendimento individual, escolha a equipe.</span></label>}
-   {channel==='ia'&&allow&&<p className="text-[11px] text-white/65 px-1">IA · orientação geral, não atendimento clínico. <button type="button" className="underline" onClick={()=>setAllow(false)}>Desativar envio à IA</button></p>}
-   {channel==='equipe'&&<p className="text-xs text-white/70 px-1">Mensagem para a equipe, sem envio à IA. Não é um canal de urgência.</p>}
-   <form className="flex items-end gap-2" onSubmit={send}><textarea aria-label="Digite sua mensagem" placeholder="Digite uma mensagem…" rows={1} maxLength={1000} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}} className="flex-1 min-w-0 resize-none rounded-2xl bg-[#06271C] border border-[#B99B60]/25 px-4 py-3 text-sm outline-none focus:border-[#B99B60]"/><button aria-label="Enviar mensagem" type="submit" disabled={!ready||sending||!draft.trim()||(channel==='ia'&&(!allow||pending))} className="shrink-0 rounded-full bg-[#D8B46B] text-[#06271C] w-11 h-11 flex items-center justify-center disabled:opacity-40">{sending?<LoaderCircle size={20} className="animate-spin"/>:<Send size={20}/>}</button></form>
+   {!allow&&<label className="flex items-start gap-2 text-xs text-white/80 px-1"><input type="checkbox" checked={allow} onChange={e=>setAllow(e.target.checked)} className="mt-1"/><span>Autorizo o envio desta conversa e de mensagens anteriores enviadas à IA para processamento pela OpenAI. Não envie dados pessoais ou informações clínicas. Para orientações individualizadas, procure um profissional habilitado.</span></label>}
+   {allow&&<p className="text-[11px] text-white/65 px-1">IA · orientação geral, não atendimento clínico. <button type="button" className="underline" onClick={()=>setAllow(false)}>Desativar envio à IA</button></p>}
+   <form className="flex items-end gap-2" onSubmit={send}><textarea aria-label="Digite sua mensagem" placeholder="Digite uma mensagem…" rows={1} maxLength={1000} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}} className="flex-1 min-w-0 resize-none rounded-2xl bg-[#06271C] border border-[#B99B60]/25 px-4 py-3 text-sm outline-none focus:border-[#B99B60]"/><button aria-label="Enviar mensagem" type="submit" disabled={!ready||sending||!draft.trim()||(!allow||pending)} className="shrink-0 rounded-full bg-[#D8B46B] text-[#06271C] w-11 h-11 flex items-center justify-center disabled:opacity-40">{sending?<LoaderCircle size={20} className="animate-spin"/>:<Send size={20}/>}</button></form>
   </div>
  </section>;
 }
