@@ -1369,7 +1369,6 @@ const CM_BETA_SECTIONS={
  chat:{title:'Seu acompanhamento',description:'O chat da nova metodologia será integrado em uma próxima etapa. Nenhuma mensagem é enviada à IA nesta tela.'},
  treino:{title:'Seu treino',description:'Seu planejamento de treino será disponibilizado após a integração do motor de treinamento e a revisão profissional.'},
  dieta:{title:'Sua alimentação',description:'Seu planejamento alimentar será disponibilizado após a integração do motor alimentar e a revisão profissional.'},
- evolucao:{title:'Sua evolução',description:'As avaliações físicas e o histórico de evolução serão integrados na próxima etapa.'},
  planos:{title:'Planos e assinatura',description:'Você está utilizando uma conta beta. Nenhuma assinatura ou pagamento será iniciado nesta tela.'}
 };
 function CMBetaShell({tab,setTab,email,onSignOut}){
@@ -1403,18 +1402,80 @@ function CMBetaShell({tab,setTab,email,onSignOut}){
      <p className="text-sm text-[#A3A8AD]">{saved===null?'Verificando registro de teste…':saved?'Respostas de teste salvas no Supabase.':'Nenhuma anamnese salva nesta conta.'}</p>
      {questionButton}
     </section>
-    <div className="grid grid-cols-2 gap-3">{CM_BETA_TABS.filter(t=>t.id!=='inicio').map(({id,label,Icon})=><button key={id} type="button" onClick={()=>setTab(id)} className="text-left rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-2"><Icon size={23} className="text-[#D8B46B]"/><span className="block font-semibold text-sm">{label}</span><span className="block text-xs text-[#A3A8AD]">Em preparação</span></button>)}</div>
+    <CMBetaEvolution key="resumo-evolucao" compact onNavigate={()=>setTab('evolucao')}/>
+    <div className="grid grid-cols-2 gap-3">{CM_BETA_TABS.filter(t=>t.id!=='inicio').map(({id,label,Icon})=><button key={id} type="button" onClick={()=>setTab(id)} className="text-left rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-2"><Icon size={23} className="text-[#D8B46B]"/><span className="block font-semibold text-sm">{label}</span><span className="block text-xs text-[#A3A8AD]">{id==='evolucao'?'Avaliações e histórico':'Em preparação'}</span></button>)}</div>
    </>}
    {tab==='perfil'&&<>
     <h2 className="text-xl font-bold">Meu perfil</h2>
     <section className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><p className="text-xs text-[#A3A8AD]">Conta beta autenticada</p><p className="text-sm break-all">{email||'Conta de teste'}</p>{questionButton}<button type="button" className={cmPreviewBtn} onClick={onSignOut}>Sair da conta</button></section>
    </>}
+   {tab==='evolucao'&&<CMBetaEvolution key="evolucao-completa"/>}
    {current&&<>
     <h2 className="text-xl font-bold">{current.title}</h2>
     <section className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-5 space-y-3"><p className="text-xs font-semibold text-[#D8B46B]">EM PREPARAÇÃO</p><p className="text-sm text-[#A3A8AD] leading-relaxed">{current.description}</p><button type="button" className={cmPreviewBtn} onClick={()=>setTab('inicio')}>Voltar ao início</button></section>
    </>}
-   {!current&&!['inicio','perfil'].includes(tab)&&<button type="button" className={cmPreviewBtn} onClick={()=>setTab('inicio')}>Voltar ao início</button>}
+   {!current&&!['inicio','perfil','evolucao'].includes(tab)&&<button type="button" className={cmPreviewBtn} onClick={()=>setTab('inicio')}>Voltar ao início</button>}
   </main>}
   <nav className="shrink-0 border-t border-[#30353A] flex bg-[#111316] px-1 pt-1 pb-[env(safe-area-inset-bottom)]" aria-label="Menu principal beta">{CM_BETA_TABS.map(({id,label,Icon})=><button type="button" key={id} onClick={()=>setTab(id)} aria-current={tab===id?'page':undefined} className={`min-w-0 flex-1 flex flex-col justify-center items-center min-h-[60px] gap-1 border-t-2 text-[10px] transition-colors ${tab===id?'border-[#D8B46B] text-[#D8B46B]':'border-transparent text-[#858B91] hover:text-[#F2F3F4]'}`}><Icon size={19} strokeWidth={tab===id?2.3:1.8}/><span className="truncate max-w-full">{label}</span></button>)}</nav>
  </>;
+}
+
+// 10C: medidas fictícias por conta beta. Sem prescrição ou classificação clínica.
+const CM_EV_FIELDS=[
+ ['peso_kg','Peso (kg)',25,350,true],['altura_cm','Altura (cm)',90,240,true],
+ ['pescoco_cm','Circunferência do pescoço (cm)',10,100,false],
+ ['cintura_escapular_cm','Circunferência escapular (cm)',20,300,false],
+ ['cintura_pelvica_cm','Circunferência pélvica (cm)',20,300,false]
+];
+const cmBetaDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const cmEvEmpty=()=>({data_avaliacao:cmBetaDate(),...Object.fromEntries(CM_EV_FIELDS.map(([k])=>[k,'']))});
+const cmEvFormat=(v)=>v==null?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:2});
+const cmEvDate=(s)=>s.split('-').reverse().join('/');
+function cmEvPayload(form){
+ const d=form.data_avaliacao;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d<'2000-01-01'||d>cmBetaDate()||!Number.isFinite(Date.parse(d+'T00:00:00Z'))||new Date(d+'T00:00:00Z').toISOString().slice(0,10)!==d)throw new Error('Informe uma data válida, não futura.');
+ const dados={};
+ for(const [k,label,min,max,required] of CM_EV_FIELDS){
+  const raw=String(form[k]??'').trim().replace(',','.');
+  if(!raw){if(required)throw new Error('Preencha '+label+'.');dados[k]=null;continue;}
+  const n=Number(raw);
+  if(!/^\d+(\.\d{1,2})?$/.test(raw)||!Number.isFinite(n)||n<min||n>max)throw new Error('Confira '+label+' ('+min+' a '+max+', até duas casas decimais).');
+  dados[k]=n;
+ }
+ return {p_data:d,p_dados:dados};
+}
+function CMBetaWeightChart({rows}){
+ const values=rows.slice(0,12).reverse();if(values.length<2)return <p className="text-sm text-[#A3A8AD]">Cadastre duas datas para visualizar o gráfico.</p>;
+ const min=Math.min(...values.map(r=>Number(r.peso_kg))),max=Math.max(...values.map(r=>Number(r.peso_kg)));
+ const span=Math.max(max-min,1);const x=i=>30+i*260/(values.length-1);const y=r=>105-(Number(r.peso_kg)-min)/span*80;
+ return <div><svg viewBox="0 0 320 130" role="img" aria-label="Gráfico de peso de teste, em ordem cronológica, até 12 registros" className="w-full h-auto"><line x1="25" y1="110" x2="295" y2="110" stroke="#434A50"/><polyline points={values.map((r,i)=>`${x(i)},${y(r)}`).join(' ')} fill="none" stroke="#D8B46B" strokeWidth="2.5"/>{values.map((r,i)=><circle key={r.data_avaliacao} cx={x(i)} cy={y(r)} r="3.5" fill="#D8B46B"><title>{cmEvDate(r.data_avaliacao)}: {cmEvFormat(r.peso_kg)} kg</title></circle>)}</svg><div className="flex justify-between text-xs text-[#A3A8AD]"><span>{cmEvDate(values[0].data_avaliacao)}</span><span>{cmEvDate(values.at(-1).data_avaliacao)}</span></div><p className="text-xs text-[#A3A8AD] mt-2">Até 12 registros recentes, espaçados por ordem de registro. Faixa: {cmEvFormat(min)}–{cmEvFormat(max)} kg.</p></div>;
+}
+function CMBetaEvolution({compact=false,onNavigate}){
+ const [rows,setRows]=useState([]),[ready,setReady]=useState(false),[hasAnamnese,setHasAnamnese]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[form,setForm]=useState(cmEvEmpty),[editing,setEditing]=useState(null),[deleteDate,setDeleteDate]=useState(null);
+ const alive=useRef(false);
+ const apply=data=>{if(data?.modo!=='beta_medidas_ficticias'||!Array.isArray(data.registros)||['geracao_autorizada','promocao_autorizada','publicacao_autorizada','coleta_real_autorizada'].some(k=>data[k]!==false))throw new Error('Retorno inesperado do servidor.');setRows(data.registros);setHasAnamnese(data.anamnese_salva===true);setReady(true);};
+ async function run(action,args={}){
+  setBusy(true);setError('');setNotice('');
+  try{const {data,error:err}=await supabase.rpc('cm_beta_evolucao',{p_acao:action,...args});if(err)throw err;if(!alive.current)return;apply(data);if(action==='salvar'){setForm(cmEvEmpty());setEditing(null);setNotice('Avaliação de teste salva.');}if(action==='excluir'){setDeleteDate(null);setForm(cmEvEmpty());setEditing(null);setNotice('Registro de teste excluído.');}}
+  catch(err){if(alive.current)setError(err.message||'Não foi possível acessar a evolução.');}
+  finally{if(alive.current)setBusy(false);}
+ }
+ useEffect(()=>{alive.current=true;run('listar');return()=>{alive.current=false;};},[]);
+ const latest=rows[0],first=rows.at(-1),diff=latest&&first?Number(latest.peso_kg)-Number(first.peso_kg):0;
+ const summary=<div className="grid grid-cols-2 gap-2">{[['Último peso',latest?cmEvFormat(latest.peso_kg)+' kg':'—'],['Variação desde o início',rows.length>1?(diff>0?'+':'')+cmEvFormat(diff)+' kg':'—'],['IMC descritivo',latest?cmEvFormat(latest.imc):'—'],['Registros',rows.length]].map(([k,v])=><div key={k} className="rounded-lg border border-[#30353A] p-3"><p className="text-xs text-[#A3A8AD]">{k}</p><p className="font-bold text-[#D8B46B] mt-1">{v}</p></div>)}</div>;
+ async function save(e){e.preventDefault();setError('');try{const payload=cmEvPayload(form);if(!editing&&rows.some(r=>r.data_avaliacao===payload.p_data))throw new Error('Já existe um registro nesta data. Use Editar no histórico.');await run('salvar',payload);}catch(err){setError(err.message);}}
+ return <section className="space-y-3">
+  <div className="flex items-center justify-between gap-2"><h2 className="font-bold text-xl">{compact?'Sua evolução':'Avaliações e evolução'}</h2><button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>run('listar')}>Atualizar</button></div>
+  {error&&<p role="alert" className="text-sm text-red-200 break-words">{error}</p>}{notice&&<p role="status" className="text-sm text-[#D8B46B]">{notice}</p>}
+  {!ready?<p className="text-sm text-[#A3A8AD]">{busy?'Consultando histórico…':'Não foi possível carregar. Tente atualizar.'}</p>:<>{summary}{latest&&<p className="text-xs text-[#A3A8AD]">Última avaliação: {cmEvDate(latest.data_avaliacao)}. IMC apenas descritivo, sem diagnóstico.</p>}{compact?<button type="button" className={cmPreviewBtn+' w-full'} onClick={onNavigate}>Abrir avaliações e histórico</button>:<>
+   <div className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-2"><h3 className="font-semibold">Histórico do peso</h3><CMBetaWeightChart rows={rows}/></div>
+   <form onSubmit={save} className="rounded-xl border border-[#30353A] bg-[#1B1E22] p-4 space-y-3"><h3 className="font-semibold">{editing?'Editar avaliação':'Nova avaliação de teste'}</h3><p className="text-xs text-[#A3A8AD]">Use apenas medidas fictícias. Não realize testes de esforço por orientação desta tela.</p>{!hasAnamnese&&<p className="text-sm text-amber-200">Salve a anamnese de teste antes de cadastrar medidas.</p>}
+    <label className="block text-sm">Data<input className="block w-full mt-1 rounded-lg bg-[#14171A] border border-[#434A50] p-2" type="date" required min="2000-01-01" max={cmBetaDate()} disabled={busy||!!editing||!hasAnamnese} value={form.data_avaliacao} onChange={e=>setForm(f=>({...f,data_avaliacao:e.target.value}))}/></label>
+    {CM_EV_FIELDS.map(([k,label,min,max,required])=><label key={k} className="block text-sm">{label}{!required&&' (opcional)'}<input className="block w-full mt-1 rounded-lg bg-[#14171A] border border-[#434A50] p-2" type="text" inputMode="decimal" required={required} maxLength={8} placeholder={`${min}–${max}`} disabled={busy||!hasAnamnese} value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))}/></label>)}
+    <button disabled={busy||!hasAnamnese} type="submit" className="w-full rounded-lg bg-[#D8B46B] text-[#14171A] font-bold p-3 disabled:opacity-40">{busy?'Processando…':editing?'Salvar alteração':'Salvar avaliação de teste'}</button>{editing&&<button type="button" className={cmPreviewBtn} disabled={busy} onClick={()=>{setEditing(null);setForm(cmEvEmpty());}}>Cancelar edição</button>}
+   </form>
+   <h3 className="font-semibold">Avaliações registradas</h3>{!rows.length&&<p className="text-sm text-[#A3A8AD]">Nenhuma avaliação cadastrada.</p>}{rows.map(r=><article key={r.data_avaliacao} className="rounded-xl border border-[#30353A] p-3 space-y-2"><div className="flex justify-between"><strong>{cmEvDate(r.data_avaliacao)}</strong><span className="text-[#D8B46B]">{cmEvFormat(r.peso_kg)} kg</span></div><p className="text-xs text-[#A3A8AD]">Altura: {cmEvFormat(r.altura_cm)} cm · IMC: {cmEvFormat(r.imc)}</p>{CM_EV_FIELDS.slice(2).filter(([k])=>r[k]!=null).map(([k,label])=><p key={k} className="text-xs text-[#A3A8AD]">{label}: {cmEvFormat(r[k])}</p>)}<div className="flex gap-2"><button type="button" disabled={busy||!hasAnamnese} className={cmPreviewBtn} onClick={()=>{setEditing(r.data_avaliacao);setForm({data_avaliacao:r.data_avaliacao,...Object.fromEntries(CM_EV_FIELDS.map(([k])=>[k,r[k]==null?'':String(r[k])]))});setNotice('Edite os campos no formulário acima.');}}>Editar</button><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(r.data_avaliacao)}>Excluir</button></div>{deleteDate===r.data_avaliacao&&<div className="space-y-2"><p className="text-sm">Excluir definitivamente esta avaliação de teste?</p><button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>run('excluir',{p_data:r.data_avaliacao})}>Confirmar exclusão</button> <button type="button" disabled={busy} className={cmPreviewBtn} onClick={()=>setDeleteDate(null)}>Cancelar</button></div>}</article>)}
+   <p className="text-xs text-[#A3A8AD]">Histórico de até 100 datas por conta. Não calcula gordura corporal nem libera progressão automática.</p>
+  </>}</>}
+ </section>;
 }
